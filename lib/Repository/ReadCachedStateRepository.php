@@ -63,11 +63,13 @@ final class ReadCachedStateRepository implements StateRepository {
 	}
 
 	/**
-	 * Delegate transaction start to the backing repository.
+	 * Invalidate cached read snapshots and delegate transaction start so live
+	 * transactional reads observe current database state.
 	 *
 	 * @return void
 	 */
 	public function beginTransaction(): void {
+		$this->invalidateAll();
 		$this->inner->beginTransaction();
 	}
 

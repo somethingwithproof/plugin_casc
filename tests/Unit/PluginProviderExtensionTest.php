@@ -256,12 +256,13 @@ YAML;
 
 		// 3. Invalid compiled XML (XXE DOCTYPE, wrong root, malformed XML, mismatched metadata) is strictly rejected.
 		$badOutputs = [
-			'xxe'           => '<!DOCTYPE foo [<!ENTITY x SYSTEM "file:///etc/passwd">]><cacti/>',
-			'wrongRoot'     => '<notcacti><item/></notcacti>',
-			'malformed'     => '<cacti><unclosed></cacti>',
-			'empty'         => '',
-			'bad_sha256'    => ['xml' => $validXml, 'sha256' => str_repeat('0', 64)],
-			'bad_hashes'    => ['xml' => $validXml, 'hashes' => [str_repeat('f', 32)]],
+			'xxe'               => '<!DOCTYPE foo [<!ENTITY x SYSTEM "file:///etc/passwd">]><cacti/>',
+			'wrongRoot'         => '<notcacti><item/></notcacti>',
+			'malformed'         => '<cacti><unclosed></cacti>',
+			'empty'             => '',
+			'bad_sha256'        => ['xml' => $validXml, 'sha256' => str_repeat('0', 64)],
+			'bad_hashes'        => ['xml' => $validXml, 'hashes' => [str_repeat('f', 32)]],
+			'assoc_hashes_map'  => ['xml' => $validXml, 'hashes' => ['named' => '0123456789abcdef0123456789abcdef']],
 		];
 
 		foreach ($badOutputs as $label => $badXml) {
@@ -275,6 +276,19 @@ YAML;
 			}
 
 			$this->assertTrue($threw, 'Expected TemplateBridge to reject compiled output: ' . $label);
+		}
+
+		// 4. Throwing compiler exception message must never leak into CodecException diagnostics.
+		$secretThrowingCompiler = static function (string $yaml, array $ctx): string {
+			throw new \RuntimeException('compiler failed with credential=TOP_SECRET_LEAK_123');
+		};
+
+		try {
+			TemplateBridge::inspectTemplateFile('templates/linux.yaml', $this->tempDir, null, [$secretThrowingCompiler]);
+			$this->fail('Expected CodecException from throwing compiler');
+		} catch (CodecException $e) {
+			$this->assertStringContainsString('compiler[0] threw RuntimeException', $e->getMessage());
+			$this->assertStringNotContainsString('TOP_SECRET_LEAK_123', $e->getMessage());
 		}
 	}
 
@@ -331,6 +345,41 @@ YAML;
 		$this->assertFalse($refused->succeeded);
 		$this->assertStringContainsString('compiled XML drifted after planning', $refused->errors[0]);
 		$this->assertSame([], $repo2->importedTemplates);
+
+		// 3. Package + drifting YAML: preflight rejects YAML drift before importing the earlier package,
+		//    and valid package apply imports from a private staged copy rather than the mutable source path.
+		$pkgPath = $this->tempDir . '/templates/signed.xml.gz';
+		file_put_contents($pkgPath, gzencode('<cacti/>'));
+		$multiManifest = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  templates:
+    - path: templates/signed.xml.gz
+    - path: templates/bound.yaml
+YAML;
+		$multiDoc      = CascCodec::parse(CascCodec::YAML, $multiManifest);
+		$multiCall     = 0;
+		$multiCompiler = static function (string $yaml, array $ctx) use (&$multiCall, $xmlA, $xmlB): string {
+			$multiCall++;
+
+			return $multiCall <= 2 ? $xmlA : $xmlB;
+		};
+		$repo3    = new InMemoryStateRepository();
+		$service3 = new CascService($repo3, new SecretResolver(), new ProviderRegistry(), '1.2.31', [$multiCompiler]);
+		$plan3    = $service3->plan($multiDoc, ['baseDir' => $this->tempDir]);
+		$apply3   = $service3->apply($multiDoc, $plan3->planHash, 'admin', 'cli', ['baseDir' => $this->tempDir]);
+		$this->assertFalse($apply3->succeeded);
+		$this->assertSame([], $repo3->importedTemplates, 'Earlier signed package must not be imported when a later template fails preflight');
+
+		$repo4    = new InMemoryStateRepository();
+		$service4 = new CascService($repo4, new SecretResolver(), new ProviderRegistry(), '1.2.31', [static fn (): string => $xmlA]);
+		$plan4    = $service4->plan($multiDoc, ['baseDir' => $this->tempDir]);
+		$apply4   = $service4->apply($multiDoc, $plan4->planHash, 'admin', 'cli', ['baseDir' => $this->tempDir]);
+		$this->assertTrue($apply4->succeeded, implode('; ', $apply4->errors));
+		$this->assertCount(2, $repo4->importedTemplates);
+		$this->assertNotSame(realpath($pkgPath), $repo4->importedTemplates[0]['payload']);
+		$this->assertFileDoesNotExist($repo4->importedTemplates[0]['payload'], 'Staged package temp file must be cleaned up after apply');
 	}
 
 	public function testTemplateCompilerHookDiscoveryIsolatesFaults(): void {

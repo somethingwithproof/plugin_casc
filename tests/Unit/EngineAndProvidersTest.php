@@ -414,6 +414,29 @@ YAML;
 		$this->assertCount(1, $repo->getSites());
 		$this->assertCount(1, $repo->getDevices());
 		$this->assertFalse($service->plan($doc)->hasChanges());
+
+		// Padded site and poller references trim consistently across plan, diff, and apply.
+		$paddedYaml = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  devices:
+    - key: padded-dev
+      hostname: 10.20.0.2
+      description: Padded Ref Device
+      site: " 123 "
+      poller: " 456 "
+      snmpVersion: 2
+      snmpCommunity: public
+YAML;
+		$paddedDoc   = CascCodec::parse(CascCodec::YAML, $paddedYaml);
+		$paddedPlan  = $service->plan($paddedDoc);
+		$this->assertFalse($paddedPlan->hasErrors(), $paddedPlan->formatText());
+		$paddedApply = $service->apply($paddedDoc, $paddedPlan->planHash, 'admin', 'cli');
+		$this->assertTrue($paddedApply->succeeded, implode('; ', $paddedApply->errors));
+		$this->assertSame(1, $repo->devices[2]['site_id']);
+		$this->assertSame(2, $repo->devices[2]['poller_id']);
+		$this->assertFalse($service->plan($paddedDoc)->hasChanges());
 	}
 
 	public function testInMemoryStateRepositoryGetLatestPlanHonorsLastWriteOnTimestampTie(): void {

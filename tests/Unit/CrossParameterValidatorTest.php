@@ -440,5 +440,68 @@ YAML;
 		$this->assertTrue($prunePlan->hasErrors());
 		$this->assertStringContainsString('references site "drop-site" which is pruned by this plan', $prunePlan->formatText());
 		$this->assertStringContainsString('references poller "drop-poller" which is pruned by this plan', $prunePlan->formatText());
+
+		// Caller-supplied internal prunedSites/prunedPollers without public prune must not reject valid references.
+		$this->assertSame([], $service->validate($doc, ['prunedSites' => ['drop-site'], 'prunedPollers' => ['drop-poller']]));
+	}
+
+	public function testIpv6HostDescriptionPairsDoNotCollideAndExplicitNullSnmpPrivValidatesStoredProtocol(): void {
+		$repo = new InMemoryStateRepository();
+		$repo->saveDevice([
+			'external_id'          => 'authpriv-dev',
+			'hostname'             => '10.0.9.1',
+			'description'          => 'AuthPriv Device',
+			'poller_id'            => 1,
+			'site_id'              => 0,
+			'snmp_version'         => 3,
+			'snmp_username'        => 'cacti_ro',
+			'snmp_auth_protocol'   => 'SHA256',
+			'snmp_password'        => 'auth_secret',
+			'snmp_priv_protocol'   => 'AES256',
+			'snmp_priv_passphrase' => 'priv_secret',
+		]);
+		$service = $this->makeService($repo);
+
+		// Distinct (hostname, description) pairs that would collide under naive "host::desc" concatenation.
+		$yamlDistinct = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  devices:
+    - key: dev-1
+      hostname: a
+      description: "b::core"
+      snmpVersion: 2
+      snmpCommunity: 'env:SNMP_COMM'
+    - key: dev-2
+      hostname: "a::b"
+      description: core
+      snmpVersion: 2
+      snmpCommunity: 'env:SNMP_COMM'
+YAML;
+		$docDistinct = CascCodec::parse(CascCodec::YAML, $yamlDistinct);
+		$this->assertSame([], $service->validate($docDistinct));
+
+		// Setting snmpAuthProtocol: NONE with snmpPrivProtocol: null leaves stored AES256 active in apply -> must reject!
+		$docNullPriv = new \Somethingwithproof\Casc\Model\CascDocument(
+			\Somethingwithproof\Casc\Model\CascDocument::API_VERSION,
+			\Somethingwithproof\Casc\Model\CascDocument::KIND,
+			[],
+			[
+				'devices' => [
+					[
+						'key'              => 'authpriv-dev',
+						'hostname'         => '10.0.9.1',
+						'description'      => 'AuthPriv Device',
+						'snmpVersion'      => 3,
+						'snmpAuthProtocol' => 'NONE',
+						'snmpPrivProtocol' => null,
+					],
+				],
+			]
+		);
+		$nullPrivErrors = implode("\n", $service->validate($docNullPriv));
+		$this->assertStringContainsString('authPriv requires authentication', $nullPrivErrors);
+		$this->assertTrue($service->plan($docNullPriv)->hasErrors());
 	}
 }

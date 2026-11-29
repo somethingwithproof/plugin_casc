@@ -205,16 +205,16 @@ final class CrossParameterValidator {
 			}
 
 			if ($hostname !== '' && $desc !== '') {
-				$hostDesc = strtolower($hostname) . '::' . $desc;
+				$lowerHost = strtolower($hostname);
 
-				if (isset($seenHostDescs[$hostDesc])) {
+				if (isset($seenHostDescs[$lowerHost][$desc])) {
 					$violations[] = [
 						'domain'  => 'devices',
 						'key'     => $label,
 						'message' => sprintf('Duplicate device hostname/description pair "%s::%s"', $hostname, $desc),
 					];
 				} else {
-					$seenHostDescs[$hostDesc] = true;
+					$seenHostDescs[$lowerHost][$desc] = true;
 				}
 			}
 
@@ -366,10 +366,16 @@ final class CrossParameterValidator {
 		if ($version === 3) {
 			$existing ??= self::lookupExistingDevice($key, $repo, $existingDevices);
 
-			$effectiveAuthProtocol = array_key_exists('snmpAuthProtocol', $entry)
+			$explicitAuth = is_scalar($entry['snmpAuthProtocol'] ?? null);
+			$explicitPriv = is_scalar($entry['snmpPrivProtocol'] ?? null);
+			$explicitUser = is_scalar($entry['snmpUsername'] ?? null);
+			$explicitPass = is_scalar($entry['snmpPassword'] ?? null);
+			$explicitPph  = is_scalar($entry['snmpPrivPassphrase'] ?? null);
+
+			$effectiveAuthProtocol = $explicitAuth
 				? $authProtocol
 				: ($existing !== null ? self::trimmedString($existing['snmp_auth_protocol'] ?? null) : '');
-			$effectivePrivProtocol = array_key_exists('snmpPrivProtocol', $entry)
+			$effectivePrivProtocol = $explicitPriv
 				? $privProtocol
 				: ($existing !== null ? self::trimmedString($existing['snmp_priv_protocol'] ?? null) : '');
 
@@ -377,7 +383,7 @@ final class CrossParameterValidator {
 			$hasActivePriv   = !isset(self::NONE_PROTOCOLS[strtolower($effectivePrivProtocol)]);
 			$existingHasUser = $existing !== null && self::trimmedString($existing['snmp_username'] ?? null) !== '';
 
-			if ($username === '' && (array_key_exists('snmpUsername', $entry) || !$existingHasUser)) {
+			if ($username === '' && ($explicitUser || !$existingHasUser)) {
 				$violations[] = [
 					'domain'  => 'devices',
 					'key'     => $label,
@@ -396,7 +402,7 @@ final class CrossParameterValidator {
 			if ($hasActiveAuth && $password === '') {
 				$existingHasPass = $existing !== null && self::trimmedString($existing['snmp_password'] ?? null) !== '';
 
-				if (array_key_exists('snmpPassword', $entry) || !$existingHasPass) {
+				if ($explicitPass || !$existingHasPass) {
 					$violations[] = [
 						'domain'  => 'devices',
 						'key'     => $label,
@@ -417,7 +423,7 @@ final class CrossParameterValidator {
 				if ($privPassphrase === '') {
 					$existingHasPriv = $existing !== null && self::trimmedString($existing['snmp_priv_passphrase'] ?? null) !== '';
 
-					if (array_key_exists('snmpPrivPassphrase', $entry) || !$existingHasPriv) {
+					if ($explicitPph || !$existingHasPriv) {
 						$violations[] = [
 							'domain'  => 'devices',
 							'key'     => $label,
@@ -444,7 +450,7 @@ final class CrossParameterValidator {
 				$existing           ??= self::lookupExistingDevice($key, $repo, $existingDevices);
 				$existingHasCommunity = $existing !== null && self::trimmedString($existing['snmp_community'] ?? null) !== '';
 
-				if (array_key_exists('snmpCommunity', $entry) || !$existingHasCommunity) {
+				if (is_scalar($entry['snmpCommunity'] ?? null) || !$existingHasCommunity) {
 					$violations[] = [
 						'domain'  => 'devices',
 						'key'     => $label,

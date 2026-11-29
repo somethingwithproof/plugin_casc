@@ -188,6 +188,17 @@ final class PerformanceAndCachingTest extends TestCase {
 
 		$cached->beginTransaction();
 		$cached->rollback();
+
+		// beginTransaction() must clear stale snapshots so Applier::apply() sees out-of-band drift.
+		$driftInner  = new InMemoryStateRepository();
+		$driftCached = new ReadCachedStateRepository($driftInner);
+		$driftSvc    = new CascService($driftCached, new SecretResolver());
+		$driftDoc    = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  sites:\n    - name: s-drift\n      city: Austin\n");
+		$driftPlan   = $driftSvc->plan($driftDoc);
+		$driftInner->saveSite(['name' => 's-drift', 'city' => 'Boston']);
+		$driftApply  = $driftSvc->apply($driftDoc, $driftPlan->planHash, 'admin', 'cli');
+		$this->assertFalse($driftApply->succeeded);
+		$this->assertStringContainsString('Plan hash mismatch', $driftApply->errors[0]);
 	}
 
 	public function testSharedSecretResolutionAndTemplateInspectionAreDeduplicated(): void {

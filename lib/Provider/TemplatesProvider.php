@@ -155,7 +155,7 @@ final class TemplatesProvider implements ResourceProvider {
 	 *
 	 * @param array<array-key, mixed> $desired Desired template list.
 	 * @param array<string, mixed> $options Validation options (baseDir, templateCompilers).
-	 * @return array{errors: list<string>, inspected: array<string, array{resolvedPath: string, sha256: string, isPackage: bool, xmlContent: ?string, xmlSha256: ?string, hashes: list<string>}>}
+	 * @return array{errors: list<string>, inspected: array<string, array{resolvedPath: string, sha256: string, isPackage: bool, xmlContent: ?string, xmlSha256: ?string, hashes: list<string>, packageBytes: ?string}>}
 	 */
 	private function validateAndInspect(array $desired, array $options): array {
 		$errors    = [];
@@ -363,36 +363,97 @@ final class TemplatesProvider implements ResourceProvider {
 			}
 		}
 
-		foreach ($plan as $action) {
-			if ($action->operation === PlanAction::ERROR) {
-				throw new \RuntimeException($action->summary);
+		$prepared    = [];
+		$stagedFiles = [];
+		$stagedDirs  = [];
+
+		try {
+			// Preflight every planned template and stage verified package bytes
+			// into private process-owned files before invoking any importer.
+			foreach ($plan as $action) {
+				if ($action->operation === PlanAction::ERROR) {
+					throw new \RuntimeException($action->summary);
+				}
+
+				if (!$action->isMutation()) {
+					continue;
+				}
+
+				$entry   = $byPath[$action->naturalKey] ?? [];
+				$sha256  = is_string($entry['sha256'] ?? null) ? $entry['sha256'] : null;
+				$profile = is_string($entry['profile'] ?? null) ? $entry['profile'] : 'System Default';
+				$replace = (bool) ($entry['replaceSuggestedValues'] ?? false);
+
+				if ($baseDir === '') {
+					throw new \RuntimeException(sprintf('Cannot apply template "%s" without a manifest base directory', $action->naturalKey));
+				}
+
+				$inspected = TemplateBridge::inspectTemplateFile($action->naturalKey, $baseDir, $sha256, $compilers);
+				self::assertPlannedContentBinding($action, $inspected);
+
+				if ($inspected['isPackage']) {
+					$packageBytes = $inspected['packageBytes'];
+
+					if (!is_string($packageBytes)) {
+						throw new \RuntimeException(sprintf('Refusing to import package "%s": verified package bytes unavailable', $action->naturalKey));
+					}
+
+					[$stagedDir, $stagedFile] = self::stageVerifiedPackage($action->naturalKey, $packageBytes, $inspected['sha256']);
+					$stagedDirs[]             = $stagedDir;
+					$stagedFiles[]            = $stagedFile;
+					$payload                  = $stagedFile;
+				} else {
+					$payload = (string) $inspected['xmlContent'];
+				}
+
+				$prepared[] = [
+					'action'    => $action,
+					'isPackage' => $inspected['isPackage'],
+					'payload'   => $payload,
+					'profile'   => $profile,
+					'replace'   => $replace,
+				];
 			}
 
-			if (!$action->isMutation()) {
-				continue;
+			$importedPackages = [];
+
+			foreach ($prepared as $item) {
+				$action = $item['action'];
+
+				try {
+					$ok = $item['isPackage']
+						? $repo->importTemplatePackage($item['payload'], $item['profile'], $item['replace'])
+						: $repo->importTemplateXml($item['payload'], $item['profile'], $item['replace']);
+
+					if (!$ok) {
+						throw new \RuntimeException(sprintf('Template import failed for "%s"', $action->naturalKey));
+					}
+				} catch (\Throwable $e) {
+					if ($importedPackages !== []) {
+						throw new \RuntimeException(sprintf(
+							'%s (partial filesystem changes: earlier package import(s) [%s] may have written resource files that database rollback does not revert)',
+							$e->getMessage(),
+							implode(', ', $importedPackages)
+						), 0, $e);
+					}
+
+					throw $e;
+				}
+
+				if ($item['isPackage']) {
+					$importedPackages[] = $action->naturalKey;
+				}
+
+				$applied[] = $action;
+			}
+		} finally {
+			foreach ($stagedFiles as $file) {
+				@unlink($file);
 			}
 
-			$entry   = $byPath[$action->naturalKey] ?? [];
-			$sha256  = is_string($entry['sha256'] ?? null) ? $entry['sha256'] : null;
-			$profile = is_string($entry['profile'] ?? null) ? $entry['profile'] : 'System Default';
-			$replace = (bool) ($entry['replaceSuggestedValues'] ?? false);
-
-			if ($baseDir === '') {
-				throw new \RuntimeException(sprintf('Cannot apply template "%s" without a manifest base directory', $action->naturalKey));
+			foreach (array_reverse($stagedDirs) as $dir) {
+				@rmdir($dir);
 			}
-
-			$inspected = TemplateBridge::inspectTemplateFile($action->naturalKey, $baseDir, $sha256, $compilers);
-			self::assertPlannedContentBinding($action, $inspected);
-
-			$ok = $inspected['isPackage']
-				? $repo->importTemplatePackage($inspected['resolvedPath'], $profile, $replace)
-				: $repo->importTemplateXml((string) $inspected['xmlContent'], $profile, $replace);
-
-			if (!$ok) {
-				throw new \RuntimeException(sprintf('Template import failed for "%s"', $action->naturalKey));
-			}
-
-			$applied[] = $action;
 		}
 
 		return [
@@ -403,11 +464,57 @@ final class TemplatesProvider implements ResourceProvider {
 	}
 
 	/**
+	 * Write verified package bytes into a private 0700/0600 temp file and
+	 * re-verify its SHA-256 digest so Cacti's import_package() cannot read
+	 * concurrently modified bytes from the template base directory.
+	 *
+	 * @param string $naturalKey Template manifest path for diagnostics.
+	 * @param string $packageBytes Verified raw .xml.gz package bytes.
+	 * @param string $expectedSha256 Expected 64-char lowercase SHA-256 digest.
+	 * @return array{0: string, 1: string} Staged private directory path and file path.
+	 */
+	private static function stageVerifiedPackage(string $naturalKey, string $packageBytes, string $expectedSha256): array {
+		$dir = rtrim(sys_get_temp_dir(), '/') . '/casc_pkg_' . bin2hex(random_bytes(8));
+
+		if (!@mkdir($dir, 0700, true) && !is_dir($dir)) {
+			throw new \RuntimeException(sprintf('Unable to create staging directory for package "%s"', $naturalKey));
+		}
+
+		$base = preg_replace('/[^a-zA-Z0-9._-]+/', '_', basename($naturalKey));
+		$base = is_string($base) && $base !== '' ? $base : 'package.xml.gz';
+
+		if (!str_ends_with(strtolower($base), '.xml.gz')) {
+			$base .= '.xml.gz';
+		}
+
+		$stagedFile = $dir . '/' . $base;
+
+		if (file_put_contents($stagedFile, $packageBytes, LOCK_EX) !== strlen($packageBytes)) {
+			@unlink($stagedFile);
+			@rmdir($dir);
+
+			throw new \RuntimeException(sprintf('Unable to stage verified package "%s"', $naturalKey));
+		}
+
+		@chmod($stagedFile, 0600);
+		$stagedHash = hash_file('sha256', $stagedFile);
+
+		if ($stagedHash === false || !hash_equals($expectedSha256, $stagedHash)) {
+			@unlink($stagedFile);
+			@rmdir($dir);
+
+			throw new \RuntimeException(sprintf('Staged package "%s" failed post-write SHA-256 verification', $naturalKey));
+		}
+
+		return [$dir, $stagedFile];
+	}
+
+	/**
 	 * Verify that inspected on-disk and compiled XML template content matches
 	 * the cryptographic digests bound into the confirmed PlanAction.
 	 *
 	 * @param PlanAction $action Confirmed planned template action.
-	 * @param array{resolvedPath: string, sha256: string, isPackage: bool, xmlContent: ?string, xmlSha256: ?string, hashes: list<string>} $inspected Inspected template payload.
+	 * @param array{resolvedPath: string, sha256: string, isPackage: bool, xmlContent: ?string, xmlSha256: ?string, hashes: list<string>, packageBytes: ?string} $inspected Inspected template payload.
 	 * @return void
 	 */
 	private static function assertPlannedContentBinding(PlanAction $action, array $inspected): void {

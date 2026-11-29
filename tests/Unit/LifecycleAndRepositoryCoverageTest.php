@@ -562,6 +562,25 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		]));
 		$this->assertStringContainsString('DELETE FROM host_snmp_query WHERE host_id = ?', implode("\n", $sqlLog));
 		$this->assertStringContainsString('DELETE FROM host_graph WHERE host_id = ?', implode("\n", $sqlLog));
+
+		// Unresolved association name must throw before deleting existing links.
+		$sqlLog       = [];
+		$threwUnknown = false;
+
+		try {
+			$repo->saveDevice([
+				'id'              => 11,
+				'hostname'        => '10.0.0.1',
+				'description'     => 'Core',
+				'graph_templates' => ['Nonexistent Template'],
+			]);
+		} catch (\RuntimeException $e) {
+			$threwUnknown = str_contains($e->getMessage(), 'Unknown graph template');
+		}
+
+		$this->assertTrue($threwUnknown);
+		$this->assertStringNotContainsString('DELETE FROM host_graph', implode("\n", $sqlLog));
+
 		$repo->deleteDevice(11);
 		$this->assertSame(11, $deviceDel);
 

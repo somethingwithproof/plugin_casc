@@ -446,8 +446,11 @@ final class DevicesProvider implements ResourceProvider {
 				$entry    = $desiredByKey[$action->naturalKey] ?? [];
 				$existing = $byKey[$action->naturalKey] ?? [];
 
-				$siteId   = isset($entry['site']) && is_string($entry['site']) && isset($sites[$entry['site']]) ? $sites[$entry['site']] : (is_numeric($existing['site_id'] ?? null) ? (int) $existing['site_id'] : 0);
-				$pollerId = isset($entry['poller']) && is_string($entry['poller']) && isset($pollers[$entry['poller']]) ? $pollers[$entry['poller']] : (is_numeric($existing['poller_id'] ?? null) ? (int) $existing['poller_id'] : 1);
+				$siteName   = isset($entry['site']) && is_string($entry['site']) ? trim($entry['site']) : '';
+				$pollerName = isset($entry['poller']) && is_string($entry['poller']) ? trim($entry['poller']) : '';
+
+				$siteId   = $siteName !== '' && isset($sites[$siteName]) ? $sites[$siteName] : (is_numeric($existing['site_id'] ?? null) ? (int) $existing['site_id'] : 0);
+				$pollerId = $pollerName !== '' && isset($pollers[$pollerName]) ? $pollers[$pollerName] : (is_numeric($existing['poller_id'] ?? null) ? (int) $existing['poller_id'] : 1);
 				$tplId    = isset($entry['hostTemplate']) && is_string($entry['hostTemplate']) && isset($tpls[$entry['hostTemplate']]) ? $tpls[$entry['hostTemplate']] : (is_numeric($existing['host_template_id'] ?? null) ? (int) $existing['host_template_id'] : 0);
 
 				$snmpCommunity = array_key_exists('snmpCommunity', $entry) && is_scalar($entry['snmpCommunity'])
@@ -649,20 +652,28 @@ final class DevicesProvider implements ResourceProvider {
 		}
 
 		if (isset($entry['site']) && is_string($entry['site'])) {
-			$curId = is_numeric($existing['site_id'] ?? null) ? (int) $existing['site_id'] : 0;
-			$desId = $sites[$entry['site']] ?? -1;
+			$siteName = trim($entry['site']);
 
-			if ($curId !== $desId) {
-				$diffs['site'] = ['from' => $curId, 'to' => $entry['site']];
+			if ($siteName !== '') {
+				$curId = is_numeric($existing['site_id'] ?? null) ? (int) $existing['site_id'] : 0;
+				$desId = $sites[$siteName] ?? -1;
+
+				if ($curId !== $desId) {
+					$diffs['site'] = ['from' => $curId, 'to' => $siteName];
+				}
 			}
 		}
 
 		if (isset($entry['poller']) && is_string($entry['poller'])) {
-			$curId = is_numeric($existing['poller_id'] ?? null) ? (int) $existing['poller_id'] : 1;
-			$desId = $pollers[$entry['poller']] ?? -1;
+			$pollerName = trim($entry['poller']);
 
-			if ($curId !== $desId) {
-				$diffs['poller'] = ['from' => $curId, 'to' => $entry['poller']];
+			if ($pollerName !== '') {
+				$curId = is_numeric($existing['poller_id'] ?? null) ? (int) $existing['poller_id'] : 1;
+				$desId = $pollers[$pollerName] ?? -1;
+
+				if ($curId !== $desId) {
+					$diffs['poller'] = ['from' => $curId, 'to' => $pollerName];
+				}
 			}
 		}
 

@@ -113,7 +113,7 @@ final class TemplateBridge {
 	 * @param string $baseDir Base directory confining template references.
 	 * @param string|null $expectedSha256 Optional 64-char hex SHA-256 digest of the on-disk file.
 	 * @param list<callable(string, array<string, mixed>): mixed> $templateCompilers Optional registered YAML-to-XML compilers.
-	 * @return array{resolvedPath: string, sha256: string, isPackage: bool, xmlContent: ?string, xmlSha256: ?string, hashes: list<string>}
+	 * @return array{resolvedPath: string, sha256: string, isPackage: bool, xmlContent: ?string, xmlSha256: ?string, hashes: list<string>, packageBytes: ?string}
 	 */
 	public static function inspectTemplateFile(
 		string $relativePath,
@@ -196,6 +196,7 @@ final class TemplateBridge {
 				'xmlContent'   => null,
 				'xmlSha256'    => null,
 				'hashes'       => [],
+				'packageBytes' => $raw,
 			];
 		}
 
@@ -218,6 +219,7 @@ final class TemplateBridge {
 				'xmlContent'   => $xml,
 				'xmlSha256'    => hash('sha256', $xml),
 				'hashes'       => self::extractHashes($xml),
+				'packageBytes' => null,
 			];
 		}
 
@@ -230,6 +232,7 @@ final class TemplateBridge {
 			'xmlContent'   => $raw,
 			'xmlSha256'    => $actualSha256,
 			'hashes'       => self::extractHashes($raw),
+			'packageBytes' => null,
 		];
 	}
 
@@ -329,7 +332,7 @@ final class TemplateBridge {
 			try {
 				$compiled = $compiler($yamlSource, $context);
 			} catch (\Throwable $error) {
-				$errors[] = sprintf('compiler[%d] threw %s: %s', $index, $error::class, $error->getMessage());
+				$errors[] = sprintf('compiler[%d] threw %s', $index, $error::class);
 				Log::warning(sprintf('Template compiler[%d] fault for "%s": %s', $index, $relativePath, $error::class));
 
 				continue;
@@ -368,7 +371,7 @@ final class TemplateBridge {
 				}
 
 				if ($claimedHashes !== null) {
-					if (!is_array($claimedHashes)) {
+					if (!is_array($claimedHashes) || !array_is_list($claimedHashes)) {
 						throw new CodecException(sprintf('Template "%s" compiler hashes metadata must be a list', $relativePath));
 					}
 

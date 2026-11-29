@@ -914,17 +914,28 @@ final class CactiStateRepository implements StateRepository {
 
 			$keepIds = [];
 
-			foreach ($device['data_queries'] as $name) {
-				if (is_string($name) && isset($dqMap[$name])) {
-					$dqId            = $dqMap[$name];
-					$keepIds[$dqId]  = $dqId;
-					db_execute_prepared(
-						'REPLACE INTO host_snmp_query (host_id, snmp_query_id, sort_field, title_format, reindex_method) VALUES (?, ?, "", "", 1)',
-						[$hostId, $dqId],
-						true,
-						$this->connection
-					);
+			foreach ($device['data_queries'] as $rawName) {
+				$name = is_scalar($rawName) ? trim((string) $rawName) : '';
+
+				if ($name === '') {
+					continue;
 				}
+
+				if (!isset($dqMap[$name])) {
+					throw new \RuntimeException(sprintf('Unknown data query "%s" for host %d', $name, $hostId));
+				}
+
+				$dqId           = $dqMap[$name];
+				$keepIds[$dqId] = $dqId;
+			}
+
+			foreach ($keepIds as $dqId) {
+				db_execute_prepared(
+					'REPLACE INTO host_snmp_query (host_id, snmp_query_id, sort_field, title_format, reindex_method) VALUES (?, ?, "", "", 1)',
+					[$hostId, $dqId],
+					true,
+					$this->connection
+				);
 			}
 
 			if ($keepIds === []) {
@@ -954,17 +965,28 @@ final class CactiStateRepository implements StateRepository {
 
 			$keepIds = [];
 
-			foreach ($device['graph_templates'] as $name) {
-				if (is_string($name) && isset($gtMap[$name])) {
-					$gtId           = $gtMap[$name];
-					$keepIds[$gtId] = $gtId;
-					db_execute_prepared(
-						'REPLACE INTO host_graph (host_id, graph_template_id) VALUES (?, ?)',
-						[$hostId, $gtId],
-						true,
-						$this->connection
-					);
+			foreach ($device['graph_templates'] as $rawName) {
+				$name = is_scalar($rawName) ? trim((string) $rawName) : '';
+
+				if ($name === '') {
+					continue;
 				}
+
+				if (!isset($gtMap[$name])) {
+					throw new \RuntimeException(sprintf('Unknown graph template "%s" for host %d', $name, $hostId));
+				}
+
+				$gtId           = $gtMap[$name];
+				$keepIds[$gtId] = $gtId;
+			}
+
+			foreach ($keepIds as $gtId) {
+				db_execute_prepared(
+					'REPLACE INTO host_graph (host_id, graph_template_id) VALUES (?, ?)',
+					[$hostId, $gtId],
+					true,
+					$this->connection
+				);
 			}
 
 			if ($keepIds === []) {
