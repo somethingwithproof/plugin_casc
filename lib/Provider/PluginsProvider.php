@@ -89,7 +89,7 @@ final class PluginsProvider implements ResourceProvider {
 					],
 					'then' => [
 						'properties' => [
-							'config' => $pluginSchema,
+							'config' => self::scopePluginSchema($provider->slug, $pluginSchema),
 						],
 					],
 				];
@@ -388,6 +388,25 @@ final class PluginsProvider implements ResourceProvider {
 			'needsReplication' => $applied !== [],
 			'needsPollerCache' => false,
 		];
+	}
+
+	/**
+	 * Ensure an embedded sibling plugin schema establishes its own JSON Schema
+	 * Draft 2020-12 resource identifier so local $defs/$ref references resolve
+	 * within the plugin schema rather than the outer manifest root.
+	 *
+	 * @param string $slug Canonical sibling plugin directory slug.
+	 * @param array<string, mixed> $schema Provider JSON Schema fragment.
+	 * @return array<string, mixed> Embedded schema resource preserving any existing $id.
+	 */
+	private static function scopePluginSchema(string $slug, array $schema): array {
+		$existingId = $schema['$id'] ?? null;
+
+		if (is_string($existingId) && trim($existingId) !== '') {
+			return $schema;
+		}
+
+		return ['$id' => sprintf('https://cacti.net/schemas/casc/v1alpha1/plugins/%s.schema.json', $slug)] + $schema;
 	}
 
 	/**

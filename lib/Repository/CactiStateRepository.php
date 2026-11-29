@@ -905,41 +905,83 @@ final class CactiStateRepository implements StateRepository {
 	 * @return void
 	 */
 	private function syncDeviceAssociations(int $hostId, array $device): void {
-		if (isset($device['data_queries']) && is_array($device['data_queries']) && $device['data_queries'] !== []) {
+		if (array_key_exists('data_queries', $device) && is_array($device['data_queries'])) {
 			$dqMap = [];
 
 			foreach ($this->getDataQueries() as $dq) {
 				$dqMap[$dq['name']] = $dq['id'];
 			}
 
+			$keepIds = [];
+
 			foreach ($device['data_queries'] as $name) {
 				if (is_string($name) && isset($dqMap[$name])) {
+					$dqId            = $dqMap[$name];
+					$keepIds[$dqId]  = $dqId;
 					db_execute_prepared(
 						'REPLACE INTO host_snmp_query (host_id, snmp_query_id, sort_field, title_format, reindex_method) VALUES (?, ?, "", "", 1)',
-						[$hostId, $dqMap[$name]],
+						[$hostId, $dqId],
 						true,
 						$this->connection
 					);
 				}
 			}
+
+			if ($keepIds === []) {
+				db_execute_prepared(
+					'DELETE FROM host_snmp_query WHERE host_id = ?',
+					[$hostId],
+					true,
+					$this->connection
+				);
+			} else {
+				$placeholders = implode(', ', array_fill(0, count($keepIds), '?'));
+				db_execute_prepared(
+					"DELETE FROM host_snmp_query WHERE host_id = ? AND snmp_query_id NOT IN ($placeholders)",
+					array_merge([$hostId], array_values($keepIds)),
+					true,
+					$this->connection
+				);
+			}
 		}
 
-		if (isset($device['graph_templates']) && is_array($device['graph_templates']) && $device['graph_templates'] !== []) {
+		if (array_key_exists('graph_templates', $device) && is_array($device['graph_templates'])) {
 			$gtMap = [];
 
 			foreach ($this->getGraphTemplates() as $gt) {
 				$gtMap[$gt['name']] = $gt['id'];
 			}
 
+			$keepIds = [];
+
 			foreach ($device['graph_templates'] as $name) {
 				if (is_string($name) && isset($gtMap[$name])) {
+					$gtId           = $gtMap[$name];
+					$keepIds[$gtId] = $gtId;
 					db_execute_prepared(
 						'REPLACE INTO host_graph (host_id, graph_template_id) VALUES (?, ?)',
-						[$hostId, $gtMap[$name]],
+						[$hostId, $gtId],
 						true,
 						$this->connection
 					);
 				}
+			}
+
+			if ($keepIds === []) {
+				db_execute_prepared(
+					'DELETE FROM host_graph WHERE host_id = ?',
+					[$hostId],
+					true,
+					$this->connection
+				);
+			} else {
+				$placeholders = implode(', ', array_fill(0, count($keepIds), '?'));
+				db_execute_prepared(
+					"DELETE FROM host_graph WHERE host_id = ? AND graph_template_id NOT IN ($placeholders)",
+					array_merge([$hostId], array_values($keepIds)),
+					true,
+					$this->connection
+				);
 			}
 		}
 	}

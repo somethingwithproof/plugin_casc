@@ -155,7 +155,7 @@ final class TemplatesProvider implements ResourceProvider {
 	 *
 	 * @param array<array-key, mixed> $desired Desired template list.
 	 * @param array<string, mixed> $options Validation options (baseDir, templateCompilers).
-	 * @return array{errors: list<string>, inspected: array<string, array{resolvedPath: string, sha256: string, isPackage: bool, xmlContent: ?string}>}
+	 * @return array{errors: list<string>, inspected: array<string, array{resolvedPath: string, sha256: string, isPackage: bool, xmlContent: ?string, xmlSha256: ?string, hashes: list<string>}>}
 	 */
 	private function validateAndInspect(array $desired, array $options): array {
 		$errors    = [];
@@ -279,12 +279,20 @@ final class TemplatesProvider implements ResourceProvider {
 			}
 
 			if ($inspected['isPackage']) {
-				$actions[] = new PlanAction('templates', PlanAction::UPDATE, $path, sprintf('Import signed Cacti package "%s" (sha256 %s)', $path, substr($inspected['sha256'], 0, 12)));
+				$actions[] = new PlanAction(
+					'templates',
+					PlanAction::UPDATE,
+					$path,
+					sprintf('Import signed Cacti package "%s" (sha256 %s)', $path, substr($inspected['sha256'], 0, 12)),
+					[
+						'sourceSha256' => ['from' => null, 'to' => $inspected['sha256']],
+					]
+				);
 
 				continue;
 			}
 
-			$hashes  = TemplateBridge::extractHashes((string) $inspected['xmlContent']);
+			$hashes  = $inspected['hashes'];
 			$missing = [];
 
 			foreach ($hashes as $h) {
@@ -294,11 +302,17 @@ final class TemplatesProvider implements ResourceProvider {
 			}
 
 			if ($hashes === [] || $missing !== []) {
+				$xmlSha256 = (string) $inspected['xmlSha256'];
 				$actions[] = new PlanAction(
 					'templates',
 					PlanAction::CREATE,
 					$path,
-					sprintf('Import Cacti template "%s" (%d new hashes, sha256 %s)', $path, count($missing), substr($inspected['sha256'], 0, 12))
+					sprintf('Import Cacti template "%s" (%d new hashes, sha256 %s, xml %s)', $path, count($missing), substr($inspected['sha256'], 0, 12), substr($xmlSha256, 0, 12)),
+					[
+						'sourceSha256' => ['from' => null, 'to' => $inspected['sha256']],
+						'xmlSha256'    => ['from' => null, 'to' => $xmlSha256],
+						'hashes'       => ['from' => [], 'to' => $hashes],
+					]
 				);
 			}
 		}
@@ -368,6 +382,7 @@ final class TemplatesProvider implements ResourceProvider {
 			}
 
 			$inspected = TemplateBridge::inspectTemplateFile($action->naturalKey, $baseDir, $sha256, $compilers);
+			self::assertPlannedContentBinding($action, $inspected);
 
 			$ok = $inspected['isPackage']
 				? $repo->importTemplatePackage($inspected['resolvedPath'], $profile, $replace)
@@ -385,6 +400,67 @@ final class TemplatesProvider implements ResourceProvider {
 			'needsReplication' => $applied !== [],
 			'needsPollerCache' => false,
 		];
+	}
+
+	/**
+	 * Verify that inspected on-disk and compiled XML template content matches
+	 * the cryptographic digests bound into the confirmed PlanAction.
+	 *
+	 * @param PlanAction $action Confirmed planned template action.
+	 * @param array{resolvedPath: string, sha256: string, isPackage: bool, xmlContent: ?string, xmlSha256: ?string, hashes: list<string>} $inspected Inspected template payload.
+	 * @return void
+	 */
+	private static function assertPlannedContentBinding(PlanAction $action, array $inspected): void {
+		$expectedSourceSha = $action->changes['sourceSha256']['to'] ?? null;
+
+		if (!is_string($expectedSourceSha) || preg_match('/^[a-f0-9]{64}$/D', $expectedSourceSha) !== 1) {
+			throw new \RuntimeException(sprintf('Refusing to import template "%s": planned action is missing sourceSha256 binding', $action->naturalKey));
+		}
+
+		if (!hash_equals($expectedSourceSha, $inspected['sha256'])) {
+			throw new \RuntimeException(sprintf(
+				'Refusing to import template "%s": source content drifted after planning (expected sha256 %s, actual %s)',
+				$action->naturalKey,
+				$expectedSourceSha,
+				$inspected['sha256']
+			));
+		}
+
+		if ($inspected['isPackage']) {
+			return;
+		}
+
+		$expectedXmlSha = $action->changes['xmlSha256']['to'] ?? null;
+		$actualXmlSha   = $inspected['xmlSha256'];
+
+		if (!is_string($expectedXmlSha) || preg_match('/^[a-f0-9]{64}$/D', $expectedXmlSha) !== 1 || !is_string($actualXmlSha)) {
+			throw new \RuntimeException(sprintf('Refusing to import template "%s": planned action is missing xmlSha256 binding', $action->naturalKey));
+		}
+
+		if (!hash_equals($expectedXmlSha, $actualXmlSha)) {
+			throw new \RuntimeException(sprintf(
+				'Refusing to import template "%s": compiled XML drifted after planning (expected xmlSha256 %s, actual %s)',
+				$action->naturalKey,
+				$expectedXmlSha,
+				$actualXmlSha
+			));
+		}
+
+		if (isset($action->changes['hashes']['to']) && is_array($action->changes['hashes']['to'])) {
+			$expectedHashes = [];
+
+			foreach ($action->changes['hashes']['to'] as $hash) {
+				if (is_string($hash)) {
+					$expectedHashes[] = strtolower($hash);
+				}
+			}
+
+			sort($expectedHashes, SORT_STRING);
+
+			if ($expectedHashes !== $inspected['hashes']) {
+				throw new \RuntimeException(sprintf('Refusing to import template "%s": compiled template hashes drifted after planning', $action->naturalKey));
+			}
+		}
 	}
 
 	/**

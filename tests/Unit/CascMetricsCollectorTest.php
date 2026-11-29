@@ -132,14 +132,17 @@ YAML);
 			$emptyCollector->collectFormatted()
 		);
 
-		// Missing baseline file -> drift_items:U validation_errors:U.
+		// Missing baseline file -> drift_items:U validation_errors:U while unaffected metrics remain numeric.
+		$missingPath      = $this->tempDir . '/missing.yaml';
 		$missingCollector = new CascMetricsCollector(
 			static fn (): CascService => $service,
-			static fn (): Settings => new Settings([], $this->tempDir . '/missing.yaml', false)
+			static fn (): Settings => new Settings(['/run/secrets'], $missingPath, false)
 		);
 		$missing = $missingCollector->collect();
 		$this->assertSame('U', $missing['drift_items']);
 		$this->assertSame('U', $missing['validation_errors']);
+		$this->assertSame(1, $missing['secret_dirs_configured']);
+		$this->assertSame(0, $missing['providers_registered']);
 
 		// Corrupt baseline syntax -> drift_items:U, validation_errors >= 1.
 		$badSyntax = $this->tempDir . '/corrupt.yaml';

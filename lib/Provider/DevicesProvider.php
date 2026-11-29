@@ -288,6 +288,8 @@ final class DevicesProvider implements ResourceProvider {
 
 		$plannedSiteSet   = self::toNameSet($options['plannedSites'] ?? null);
 		$plannedPollerSet = self::toNameSet($options['plannedPollers'] ?? null);
+		$prunedSiteSet    = self::toNameSet($options['prunedSites'] ?? null);
+		$prunedPollerSet  = self::toNameSet($options['prunedPollers'] ?? null);
 
 		$byKey = [];
 
@@ -307,18 +309,38 @@ final class DevicesProvider implements ResourceProvider {
 			$desiredKeySet[$key] = true;
 
 			if (isset($entry['site']) && is_string($entry['site']) && $entry['site'] !== '') {
-				if (!isset($knownSites[$entry['site']]) && !isset($plannedSiteSet[$entry['site']])) {
-					$actions[] = new PlanAction('devices', PlanAction::ERROR, $key, sprintf('Device "%s" references unknown site "%s"', $key, $entry['site']));
+				$siteName = trim($entry['site']);
 
-					continue;
+				if ($siteName !== '' && !isset($plannedSiteSet[$siteName])) {
+					if (isset($prunedSiteSet[$siteName])) {
+						$actions[] = new PlanAction('devices', PlanAction::ERROR, $key, sprintf('Device "%s" references site "%s" which is pruned by this plan', $key, $siteName));
+
+						continue;
+					}
+
+					if (!isset($knownSites[$siteName])) {
+						$actions[] = new PlanAction('devices', PlanAction::ERROR, $key, sprintf('Device "%s" references unknown site "%s"', $key, $siteName));
+
+						continue;
+					}
 				}
 			}
 
 			if (isset($entry['poller']) && is_string($entry['poller']) && $entry['poller'] !== '') {
-				if (!isset($knownPollers[$entry['poller']]) && !isset($plannedPollerSet[$entry['poller']])) {
-					$actions[] = new PlanAction('devices', PlanAction::ERROR, $key, sprintf('Device "%s" references unknown poller "%s"', $key, $entry['poller']));
+				$pollerName = trim($entry['poller']);
 
-					continue;
+				if ($pollerName !== '' && !isset($plannedPollerSet[$pollerName])) {
+					if (isset($prunedPollerSet[$pollerName])) {
+						$actions[] = new PlanAction('devices', PlanAction::ERROR, $key, sprintf('Device "%s" references poller "%s" which is pruned by this plan', $key, $pollerName));
+
+						continue;
+					}
+
+					if (!isset($knownPollers[$pollerName])) {
+						$actions[] = new PlanAction('devices', PlanAction::ERROR, $key, sprintf('Device "%s" references unknown poller "%s"', $key, $pollerName));
+
+						continue;
+					}
 				}
 			}
 
@@ -591,7 +613,7 @@ final class DevicesProvider implements ResourceProvider {
 	private function diffDevice(array $existing, array $entry, array $sites, array $pollers, array $tpls, SecretResolver $secrets, array &$resolvedSecrets): array {
 		$diffs = [];
 
-		foreach (['hostname' => 'hostname', 'description' => 'description', 'location' => 'location', 'notes' => 'notes', 'snmpUsername' => 'snmp_username', 'snmpAuthProtocol' => 'snmp_auth_protocol', 'snmpPrivProtocol' => 'snmp_priv_protocol'] as $yamlKey => $dbCol) {
+		foreach (['hostname' => 'hostname', 'description' => 'description', 'location' => 'location', 'notes' => 'notes', 'snmpUsername' => 'snmp_username', 'snmpAuthProtocol' => 'snmp_auth_protocol', 'snmpPrivProtocol' => 'snmp_priv_protocol', 'snmpContext' => 'snmp_context', 'snmpEngineId' => 'snmp_engine_id'] as $yamlKey => $dbCol) {
 			if (!array_key_exists($yamlKey, $entry)) {
 				continue;
 			}
@@ -670,7 +692,49 @@ final class DevicesProvider implements ResourceProvider {
 			}
 		}
 
+		foreach (['dataQueries' => 'data_queries', 'graphTemplates' => 'graph_templates'] as $yamlKey => $dbCol) {
+			if (!array_key_exists($yamlKey, $entry) || !is_array($entry[$yamlKey])) {
+				continue;
+			}
+
+			$cur = self::normalizeStringList($existing[$dbCol] ?? null);
+			$des = self::normalizeStringList($entry[$yamlKey]);
+
+			if ($cur !== $des) {
+				$diffs[$yamlKey] = ['from' => $cur, 'to' => $des];
+			}
+		}
+
 		return $diffs;
+	}
+
+	/**
+	 * Normalize a list of association names into a canonically sorted unique string list.
+	 *
+	 * @param mixed $raw Candidate association list.
+	 * @return list<string> Sorted unique non-empty association names.
+	 */
+	private static function normalizeStringList(mixed $raw): array {
+		if (!is_array($raw)) {
+			return [];
+		}
+
+		$unique = [];
+
+		foreach ($raw as $item) {
+			if (is_scalar($item)) {
+				$trimmed = trim((string) $item);
+
+				if ($trimmed !== '') {
+					$unique[$trimmed] = $trimmed;
+				}
+			}
+		}
+
+		$list = array_values($unique);
+		sort($list, SORT_STRING);
+
+		return $list;
 	}
 
 	/**
@@ -704,8 +768,12 @@ final class DevicesProvider implements ResourceProvider {
 		$set = [];
 
 		foreach ($raw as $key => $value) {
-			if ($value === true && is_string($key) && $key !== '') {
-				$set[$key] = true;
+			if ($value === true) {
+				$name = (string) $key;
+
+				if ($name !== '') {
+					$set[$name] = true;
+				}
 			} elseif (is_string($value) && $value !== '') {
 				$set[$value] = true;
 			}

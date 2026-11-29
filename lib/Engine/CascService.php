@@ -220,7 +220,7 @@ final class CascService {
 	 */
 	public function validate(CascDocument $document, array $options = []): array {
 		$domainErrors = $this->planner->validate($document, $this->secrets, $options);
-		$crossErrors  = CrossParameterValidator::validate($document, $this->repo);
+		$crossErrors  = CrossParameterValidator::validate($document, $this->repo, $options);
 
 		return array_values(array_unique(array_merge($domainErrors, $crossErrors)));
 	}

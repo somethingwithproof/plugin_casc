@@ -145,30 +145,44 @@ final class Planner {
 			}
 		}
 
-		$providerOptions = $options + [
-			'plannedSites'   => $plannedSites,
-			'plannedPollers' => $plannedPollers,
-		];
-
-		$seenErrors = [];
+		$prunedSites   = [];
+		$prunedPollers = [];
+		$seenErrors    = [];
 
 		foreach ($this->orderedDomains() as $domain) {
 			if (!isset($document->spec[$domain]) || !is_array($document->spec[$domain])) {
 				continue;
 			}
 
-			$provider = $this->providers[$domain];
+			$provider        = $this->providers[$domain];
+			$providerOptions = [
+				'plannedSites'   => $plannedSites,
+				'plannedPollers' => $plannedPollers,
+				'prunedSites'    => $prunedSites,
+				'prunedPollers'  => $prunedPollers,
+			] + $options;
 
 			foreach ($provider->plan($snapshotRepo, $document->spec[$domain], $secrets, $providerOptions) as $action) {
 				if ($action->operation === PlanAction::ERROR) {
 					$seenErrors[$action->summary] = true;
+				} elseif ($action->operation === PlanAction::DELETE) {
+					if ($domain === 'sites') {
+						$prunedSites[$action->naturalKey] = true;
+					} elseif ($domain === 'pollers') {
+						$prunedPollers[$action->naturalKey] = true;
+					}
 				}
 
 				$actions[] = $action;
 			}
 		}
 
-		foreach (CrossParameterValidator::validateDetailed($document, $snapshotRepo) as $violation) {
+		$crossOptions = [
+			'prunedSites'   => $prunedSites,
+			'prunedPollers' => $prunedPollers,
+		] + $options;
+
+		foreach (CrossParameterValidator::validateDetailed($document, $snapshotRepo, $crossOptions) as $violation) {
 			if (isset($seenErrors[$violation['message']])) {
 				continue;
 			}

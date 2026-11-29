@@ -125,7 +125,7 @@ final class Applier {
 				$actionsByDomain[$targetDomain][] = $action;
 			}
 
-			$baseApplyOptions = $options + ['planHash' => $livePlanHash];
+			$baseApplyOptions = ['planHash' => $livePlanHash] + $options;
 
 			foreach ($this->planner->orderedDomains() as $domain) {
 				if (!isset($document->spec[$domain]) || !is_array($document->spec[$domain])) {
@@ -144,7 +144,7 @@ final class Applier {
 					continue;
 				}
 
-				$result = $provider->apply($repo, $document->spec[$domain], $secrets, $baseApplyOptions + ['plannedActions' => $domainActions]);
+				$result = $provider->apply($repo, $document->spec[$domain], $secrets, ['plannedActions' => $domainActions] + $baseApplyOptions);
 
 				foreach ($result['applied'] as $act) {
 					$applied[] = $act;

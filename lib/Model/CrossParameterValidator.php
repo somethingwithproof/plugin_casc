@@ -45,12 +45,13 @@ final class CrossParameterValidator {
 	 *
 	 * @param CascDocument $document Parsed CasC manifest document.
 	 * @param StateRepository|null $repo Optional live repository for cross-checking existing sites, pollers, and devices.
+	 * @param array<string, mixed> $options Optional planning/validation options (prune, prunedSites, prunedPollers).
 	 * @return list<string> List of invariant violation messages.
 	 */
-	public static function validate(CascDocument $document, ?StateRepository $repo = null): array {
+	public static function validate(CascDocument $document, ?StateRepository $repo = null, array $options = []): array {
 		return array_map(
 			static fn (array $item): string => $item['message'],
-			self::validateDetailed($document, $repo)
+			self::validateDetailed($document, $repo, $options)
 		);
 	}
 
@@ -59,9 +60,10 @@ final class CrossParameterValidator {
 	 *
 	 * @param CascDocument $document Parsed CasC manifest document.
 	 * @param StateRepository|null $repo Optional live repository for cross-checking existing sites, pollers, and devices.
+	 * @param array<string, mixed> $options Optional planning/validation options (prune, prunedSites, prunedPollers).
 	 * @return list<array{domain: string, key: string, message: string}> Structured violations with domain, key, and message.
 	 */
-	public static function validateDetailed(CascDocument $document, ?StateRepository $repo = null): array {
+	public static function validateDetailed(CascDocument $document, ?StateRepository $repo = null, array $options = []): array {
 		$violations = [];
 
 		$manifestSites   = self::collectUniqueNamedKeys($document->spec['sites'] ?? null, 'sites', $violations);
@@ -74,10 +76,23 @@ final class CrossParameterValidator {
 			return $violations;
 		}
 
-		$knownSites   = $manifestSites;
-		$knownPollers = $manifestPollers;
+		$pruneDomains  = is_array($options['prune'] ?? null) ? $options['prune'] : [];
+		$pruneSites    = in_array('sites', $pruneDomains, true) && isset($document->spec['sites']) && is_array($document->spec['sites']);
+		$prunePollers  = in_array('pollers', $pruneDomains, true) && isset($document->spec['pollers']) && is_array($document->spec['pollers']);
+		$prunedSites   = self::normalizeNameSet($options['prunedSites'] ?? null);
+		$prunedPollers = self::normalizeNameSet($options['prunedPollers'] ?? null);
 
-		self::validateDevices($devices, $knownSites, $knownPollers, $repo, $violations);
+		self::validateDevices(
+			$devices,
+			$manifestSites,
+			$manifestPollers,
+			$pruneSites,
+			$prunePollers,
+			$prunedSites,
+			$prunedPollers,
+			$repo,
+			$violations
+		);
 
 		return $violations;
 	}
@@ -131,16 +146,24 @@ final class CrossParameterValidator {
 	 * and SNMP version/protocol/credential coupling invariants.
 	 *
 	 * @param mixed $devices Candidate devices list from spec.devices.
-	 * @param array<string, true> $knownSites Set of valid site names (loaded lazily from $repo when needed).
-	 * @param array<string, true> $knownPollers Set of valid poller names (loaded lazily from $repo when needed).
+	 * @param array<string, true> $manifestSites Set of site names declared in the manifest.
+	 * @param array<string, true> $manifestPollers Set of poller names declared in the manifest.
+	 * @param bool $pruneSites Whether sites pruning is active for this manifest.
+	 * @param bool $prunePollers Whether pollers pruning is active for this manifest.
+	 * @param array<string, true> $prunedSites Site names explicitly scheduled for deletion by this plan.
+	 * @param array<string, true> $prunedPollers Poller names explicitly scheduled for deletion by this plan.
 	 * @param StateRepository|null $repo Optional live repository for lazy lookups.
 	 * @param list<array{domain: string, key: string, message: string}> $violations Accumulator for violations.
 	 * @return void
 	 */
 	private static function validateDevices(
 		mixed $devices,
-		array $knownSites,
-		array $knownPollers,
+		array $manifestSites,
+		array $manifestPollers,
+		bool $pruneSites,
+		bool $prunePollers,
+		array $prunedSites,
+		array $prunedPollers,
 		?StateRepository $repo,
 		array &$violations,
 	): void {
@@ -148,6 +171,10 @@ final class CrossParameterValidator {
 			return;
 		}
 
+		$knownSites      = $manifestSites;
+		$knownPollers    = $manifestPollers;
+		$liveSites       = [];
+		$livePollers     = [];
 		$sitesLoaded     = false;
 		$pollersLoaded   = false;
 		/** @var array<string, array<string, mixed>>|null $existingDevices */
@@ -194,20 +221,34 @@ final class CrossParameterValidator {
 			if (isset($entry['site']) && is_string($entry['site'])) {
 				$siteName = trim($entry['site']);
 
-				if ($siteName !== '' && !isset($knownSites[$siteName])) {
+				if ($siteName !== '' && !isset($manifestSites[$siteName])) {
 					if (!$sitesLoaded && $repo !== null) {
 						$sitesLoaded = true;
 
 						foreach ($repo->getSites() as $site) {
 							$sName = is_scalar($site['name'] ?? null) ? trim((string) $site['name']) : '';
 
-							if ($sName !== '') {
+							if ($sName === '') {
+								continue;
+							}
+
+							$liveSites[$sName] = true;
+
+							if ($pruneSites && !isset($manifestSites[$sName])) {
+								$prunedSites[$sName] = true;
+							} elseif (!isset($prunedSites[$sName])) {
 								$knownSites[$sName] = true;
 							}
 						}
 					}
 
-					if (!isset($knownSites[$siteName])) {
+					if (isset($prunedSites[$siteName])) {
+						$violations[] = [
+							'domain'  => 'devices',
+							'key'     => $label,
+							'message' => sprintf('Device "%s" references site "%s" which is pruned by this plan', $label, $siteName),
+						];
+					} elseif (!isset($knownSites[$siteName])) {
 						$violations[] = [
 							'domain'  => 'devices',
 							'key'     => $label,
@@ -220,20 +261,35 @@ final class CrossParameterValidator {
 			if (isset($entry['poller']) && is_string($entry['poller'])) {
 				$pollerName = trim($entry['poller']);
 
-				if ($pollerName !== '' && !isset($knownPollers[$pollerName])) {
+				if ($pollerName !== '' && !isset($manifestPollers[$pollerName])) {
 					if (!$pollersLoaded && $repo !== null) {
 						$pollersLoaded = true;
 
 						foreach ($repo->getPollers() as $poller) {
 							$pName = is_scalar($poller['name'] ?? null) ? trim((string) $poller['name']) : '';
 
-							if ($pName !== '') {
+							if ($pName === '') {
+								continue;
+							}
+
+							$livePollers[$pName] = true;
+							$isPrimary           = is_numeric($poller['id'] ?? null) && (int) $poller['id'] === 1;
+
+							if ($prunePollers && !$isPrimary && !isset($manifestPollers[$pName])) {
+								$prunedPollers[$pName] = true;
+							} elseif (!isset($prunedPollers[$pName])) {
 								$knownPollers[$pName] = true;
 							}
 						}
 					}
 
-					if (!isset($knownPollers[$pollerName])) {
+					if (isset($prunedPollers[$pollerName])) {
+						$violations[] = [
+							'domain'  => 'devices',
+							'key'     => $label,
+							'message' => sprintf('Device "%s" references poller "%s" which is pruned by this plan', $label, $pollerName),
+						];
+					} elseif (!isset($knownPollers[$pollerName])) {
 						$violations[] = [
 							'domain'  => 'devices',
 							'key'     => $label,
@@ -268,27 +324,34 @@ final class CrossParameterValidator {
 	): void {
 		$hasVersion = array_key_exists('snmpVersion', $entry);
 		$rawVersion = $entry['snmpVersion'] ?? null;
+		$existing   = null;
 
-		if ($hasVersion && !is_int($rawVersion) && !is_numeric($rawVersion)) {
-			$violations[] = [
-				'domain'  => 'devices',
-				'key'     => $label,
-				'message' => sprintf('Device "%s" snmpVersion must be 0, 1, 2, or 3', $label),
-			];
+		if ($hasVersion) {
+			$version = self::parseIntegralInt($rawVersion);
 
-			return;
-		}
+			if ($version === null) {
+				$violations[] = [
+					'domain'  => 'devices',
+					'key'     => $label,
+					'message' => sprintf('Device "%s" snmpVersion must be 0, 1, 2, or 3', $label),
+				];
 
-		$version = $hasVersion && is_numeric($rawVersion) ? (int) $rawVersion : null;
+				return;
+			}
 
-		if ($version !== null && ($version < 0 || $version > 3)) {
-			$violations[] = [
-				'domain'  => 'devices',
-				'key'     => $label,
-				'message' => sprintf('Device "%s" snmpVersion %d is invalid; expected 0, 1, 2, or 3', $label, $version),
-			];
+			if ($version < 0 || $version > 3) {
+				$violations[] = [
+					'domain'  => 'devices',
+					'key'     => $label,
+					'message' => sprintf('Device "%s" snmpVersion %d is invalid; expected 0, 1, 2, or 3', $label, $version),
+				];
 
-			return;
+				return;
+			}
+		} else {
+			$existing        = self::lookupExistingDevice($key, $repo, $existingDevices);
+			$existingVersion = $existing !== null ? self::parseIntegralInt($existing['snmp_version'] ?? null) : null;
+			$version         = $existingVersion ?? 2;
 		}
 
 		$community      = self::trimmedString($entry['snmpCommunity'] ?? null);
@@ -300,11 +363,21 @@ final class CrossParameterValidator {
 		$context        = self::trimmedString($entry['snmpContext'] ?? null);
 		$engineId       = self::trimmedString($entry['snmpEngineId'] ?? null);
 
-		$hasActiveAuth = !isset(self::NONE_PROTOCOLS[strtolower($authProtocol)]);
-		$hasActivePriv = !isset(self::NONE_PROTOCOLS[strtolower($privProtocol)]);
-
 		if ($version === 3) {
-			if ($username === '') {
+			$existing ??= self::lookupExistingDevice($key, $repo, $existingDevices);
+
+			$effectiveAuthProtocol = array_key_exists('snmpAuthProtocol', $entry)
+				? $authProtocol
+				: ($existing !== null ? self::trimmedString($existing['snmp_auth_protocol'] ?? null) : '');
+			$effectivePrivProtocol = array_key_exists('snmpPrivProtocol', $entry)
+				? $privProtocol
+				: ($existing !== null ? self::trimmedString($existing['snmp_priv_protocol'] ?? null) : '');
+
+			$hasActiveAuth   = !isset(self::NONE_PROTOCOLS[strtolower($effectiveAuthProtocol)]);
+			$hasActivePriv   = !isset(self::NONE_PROTOCOLS[strtolower($effectivePrivProtocol)]);
+			$existingHasUser = $existing !== null && self::trimmedString($existing['snmp_username'] ?? null) !== '';
+
+			if ($username === '' && (array_key_exists('snmpUsername', $entry) || !$existingHasUser)) {
 				$violations[] = [
 					'domain'  => 'devices',
 					'key'     => $label,
@@ -321,14 +394,13 @@ final class CrossParameterValidator {
 			}
 
 			if ($hasActiveAuth && $password === '') {
-				$existing        = self::lookupExistingDevice($key, $repo, $existingDevices);
 				$existingHasPass = $existing !== null && self::trimmedString($existing['snmp_password'] ?? null) !== '';
 
 				if (array_key_exists('snmpPassword', $entry) || !$existingHasPass) {
 					$violations[] = [
 						'domain'  => 'devices',
 						'key'     => $label,
-						'message' => sprintf('Device "%s" sets snmpAuthProtocol "%s" and requires snmpPassword', $label, $authProtocol),
+						'message' => sprintf('Device "%s" sets snmpAuthProtocol "%s" and requires snmpPassword', $label, $effectiveAuthProtocol),
 					];
 				}
 			}
@@ -338,19 +410,18 @@ final class CrossParameterValidator {
 					$violations[] = [
 						'domain'  => 'devices',
 						'key'     => $label,
-						'message' => sprintf('Device "%s" sets snmpPrivProtocol "%s" without an active snmpAuthProtocol (SNMPv3 authPriv requires authentication)', $label, $privProtocol),
+						'message' => sprintf('Device "%s" sets snmpPrivProtocol "%s" without an active snmpAuthProtocol (SNMPv3 authPriv requires authentication)', $label, $effectivePrivProtocol),
 					];
 				}
 
 				if ($privPassphrase === '') {
-					$existing        = self::lookupExistingDevice($key, $repo, $existingDevices);
 					$existingHasPriv = $existing !== null && self::trimmedString($existing['snmp_priv_passphrase'] ?? null) !== '';
 
 					if (array_key_exists('snmpPrivPassphrase', $entry) || !$existingHasPriv) {
 						$violations[] = [
 							'domain'  => 'devices',
 							'key'     => $label,
-							'message' => sprintf('Device "%s" sets snmpPrivProtocol "%s" and requires snmpPrivPassphrase', $label, $privProtocol),
+							'message' => sprintf('Device "%s" sets snmpPrivProtocol "%s" and requires snmpPrivPassphrase', $label, $effectivePrivProtocol),
 						];
 					}
 				}
@@ -365,9 +436,12 @@ final class CrossParameterValidator {
 			return;
 		}
 
+		$hasActiveAuth = !isset(self::NONE_PROTOCOLS[strtolower($authProtocol)]);
+		$hasActivePriv = !isset(self::NONE_PROTOCOLS[strtolower($privProtocol)]);
+
 		if ($version === 1 || $version === 2) {
 			if ($community === '') {
-				$existing             = self::lookupExistingDevice($key, $repo, $existingDevices);
+				$existing           ??= self::lookupExistingDevice($key, $repo, $existingDevices);
 				$existingHasCommunity = $existing !== null && self::trimmedString($existing['snmp_community'] ?? null) !== '';
 
 				if (array_key_exists('snmpCommunity', $entry) || !$existingHasCommunity) {
@@ -407,6 +481,60 @@ final class CrossParameterValidator {
 				$violations[] = ['domain' => 'devices', 'key' => $label, 'message' => sprintf('Device "%s" with snmpVersion %d must not set SNMPv3-only field "snmpEngineId"', $label, $version)];
 			}
 		}
+	}
+
+	/**
+	 * Parse an integral integer value while rejecting fractional floats or numeric strings.
+	 *
+	 * @param mixed $value Candidate integer value.
+	 * @return int|null Parsed integer or null when non-integral.
+	 */
+	private static function parseIntegralInt(mixed $value): ?int {
+		if (is_int($value)) {
+			return $value;
+		}
+
+		if (is_string($value)) {
+			$trimmed = trim($value);
+
+			if (preg_match('/^[+-]?\d+$/D', $trimmed) === 1) {
+				return (int) $trimmed;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Normalize a name list or name => true hash set into an O(1) lookup set.
+	 *
+	 * @param mixed $raw Candidate list or hash set of resource names.
+	 * @return array<string, true> Normalized non-empty name lookup set.
+	 */
+	private static function normalizeNameSet(mixed $raw): array {
+		if (!is_array($raw)) {
+			return [];
+		}
+
+		$set = [];
+
+		foreach ($raw as $key => $value) {
+			if ($value === true) {
+				$name = trim((string) $key);
+
+				if ($name !== '') {
+					$set[$name] = true;
+				}
+			} elseif (is_string($value)) {
+				$name = trim($value);
+
+				if ($name !== '') {
+					$set[$name] = true;
+				}
+			}
+		}
+
+		return $set;
 	}
 
 	/**

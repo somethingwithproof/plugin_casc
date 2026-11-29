@@ -132,6 +132,11 @@ jobs:
       - name: SonarCloud Scan
         if: ${{ matrix.php == '8.4' && env.SONAR_TOKEN != '' }}
         uses: SonarSource/sonarqube-scan-action@2f77a1ec69fb1d595b06f35ab27e97605bdef703 # v5
+        with:
+          args: >
+            -Dproject.settings=.sonarcloud.properties
+            -Dsonar.projectKey=somethingwithproof_plugin_casc
+            -Dsonar.organization=somethingwithproof
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

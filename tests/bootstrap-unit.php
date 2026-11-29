@@ -258,7 +258,7 @@ if (!function_exists('import_package')) {
 }
 
 if (!function_exists('get_item_xml')) {
-	function get_item_xml($type, $id, $follow_dependencies = true) {
+	function get_item_xml($type, $id, $follow_dependencies) {
 		if (isset($GLOBALS['__casc_mock']['get_item_xml']) && is_callable($GLOBALS['__casc_mock']['get_item_xml'])) {
 			return ($GLOBALS['__casc_mock']['get_item_xml'])($type, $id, $follow_dependencies);
 		}

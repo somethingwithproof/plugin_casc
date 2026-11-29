@@ -276,4 +276,169 @@ YAML;
 		$this->assertNotEmpty($service->validate($doc));
 		$this->assertTrue($service->plan($doc)->hasErrors());
 	}
+
+	public function testFractionalSnmpVersionsAreRejectedWhileIntegralStringsPass(): void {
+		$service = $this->makeService();
+		$yaml    = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  devices:
+    - key: str-ok-v2
+      hostname: 10.0.6.1
+      description: String Integral V2
+      snmpVersion: "2"
+      snmpCommunity: 'env:SNMP_COMM'
+    - key: float-v25
+      hostname: 10.0.6.2
+      description: Float Version
+      snmpVersion: 2.5
+      snmpCommunity: 'env:SNMP_COMM'
+    - key: str-v25
+      hostname: 10.0.6.3
+      description: String Float Version
+      snmpVersion: "2.5"
+      snmpCommunity: 'env:SNMP_COMM'
+YAML;
+
+		$doc    = CascCodec::parse(CascCodec::YAML, $yaml);
+		$errors = $service->validate($doc);
+		$joined = implode("\n", $errors);
+
+		$this->assertCount(2, $errors);
+		$this->assertStringNotContainsString('str-ok-v2', $joined);
+		$this->assertStringContainsString('Device "float-v25" snmpVersion must be 0, 1, 2, or 3', $joined);
+		$this->assertStringContainsString('Device "str-v25" snmpVersion must be 0, 1, 2, or 3', $joined);
+		$this->assertTrue($service->plan($doc)->hasErrors());
+	}
+
+	public function testEffectiveSnmpVersionAndStoredV3UsernameAreRespected(): void {
+		$repo = new InMemoryStateRepository();
+		$repo->saveDevice([
+			'external_id'          => 'existing-v3',
+			'hostname'             => '10.0.7.1',
+			'description'          => 'Existing V3',
+			'poller_id'            => 1,
+			'site_id'              => 0,
+			'snmp_version'         => 3,
+			'snmp_username'        => 'stored_user',
+			'snmp_auth_protocol'   => 'SHA256',
+			'snmp_password'        => 'stored_auth',
+			'snmp_priv_protocol'   => 'AES256',
+			'snmp_priv_passphrase' => 'stored_priv',
+		]);
+		$service = $this->makeService($repo);
+
+		// Partial manifest omitting snmpUsername on existing v3 device must pass.
+		$yamlValidPartial = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  devices:
+    - key: existing-v3
+      hostname: 10.0.7.1
+      description: Updated Description Only
+      snmpVersion: 3
+YAML;
+		$docValid = CascCodec::parse(CascCodec::YAML, $yamlValidPartial);
+		$this->assertSame([], $service->validate($docValid));
+		$this->assertFalse($service->plan($docValid)->hasErrors());
+
+		// Explicitly blanking snmpUsername on existing v3 device must fail.
+		$yamlClearUser = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  devices:
+    - key: existing-v3
+      hostname: 10.0.7.1
+      description: Cleared User
+      snmpVersion: 3
+      snmpUsername: ""
+YAML;
+		$docClear = CascCodec::parse(CascCodec::YAML, $yamlClearUser);
+		$this->assertStringContainsString('requires non-empty snmpUsername', implode("\n", $service->validate($docClear)));
+
+		// Omitting snmpVersion on existing v3 device still derives effective version 3 and rejects snmpCommunity.
+		$yamlOmittedVersionConflict = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  devices:
+    - key: existing-v3
+      hostname: 10.0.7.1
+      description: Conflict Community
+      snmpCommunity: 'env:SNMP_COMM'
+YAML;
+		$docConflict = CascCodec::parse(CascCodec::YAML, $yamlOmittedVersionConflict);
+		$this->assertStringContainsString('must not set SNMPv1/v2 snmpCommunity', implode("\n", $service->validate($docConflict)));
+		$this->assertTrue($service->plan($docConflict)->hasErrors());
+
+		// Omitting snmpVersion on a new device defaults to effective version 2 and enforces v2 rules.
+		$yamlNewDefaultV2 = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  devices:
+    - key: new-default-v2
+      hostname: 10.0.7.2
+      description: New Default V2
+      snmpUsername: stray_v3_user
+YAML;
+		$docNewDefault = CascCodec::parse(CascCodec::YAML, $yamlNewDefaultV2);
+		$newErrors     = implode("\n", $service->validate($docNewDefault));
+		$this->assertStringContainsString('requires non-empty snmpCommunity', $newErrors);
+		$this->assertStringContainsString('must not set SNMPv3-only field "snmpUsername"', $newErrors);
+	}
+
+	public function testDeviceReferencingPrunedSiteOrPollerIsRejectedWhileKeptReferencesPass(): void {
+		$repo = new InMemoryStateRepository();
+		$repo->saveSite(['name' => 'keep-site', 'city' => 'Austin']);
+		$repo->saveSite(['name' => 'drop-site', 'city' => 'Dallas']);
+		$repo->savePoller(['name' => 'drop-poller', 'hostname' => 'old.internal']);
+		$service = $this->makeService($repo);
+
+		$yaml = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  sites:
+    - name: keep-site
+  pollers:
+    - name: Main Poller
+      hostname: localhost
+  devices:
+    - key: dev-pruned-site
+      hostname: 10.0.8.1
+      description: References Pruned Site
+      site: drop-site
+      poller: Main Poller
+      snmpVersion: 2
+      snmpCommunity: 'env:SNMP_COMM'
+    - key: dev-pruned-poller
+      hostname: 10.0.8.2
+      description: References Pruned Poller
+      site: keep-site
+      poller: drop-poller
+      snmpVersion: 2
+      snmpCommunity: 'env:SNMP_COMM'
+YAML;
+
+		$doc = CascCodec::parse(CascCodec::YAML, $yaml);
+
+		// Without prune, live drop-site and drop-poller remain kept and valid.
+		$this->assertSame([], $service->validate($doc));
+		$this->assertFalse($service->plan($doc)->hasErrors());
+
+		// With prune on sites and pollers, referencing pruned resources fails validate and plan.
+		$pruneOpts  = ['prune' => ['sites', 'pollers']];
+		$valErrors  = implode("\n", $service->validate($doc, $pruneOpts));
+		$this->assertStringContainsString('references site "drop-site" which is pruned by this plan', $valErrors);
+		$this->assertStringContainsString('references poller "drop-poller" which is pruned by this plan', $valErrors);
+
+		$prunePlan = $service->plan($doc, $pruneOpts);
+		$this->assertTrue($prunePlan->hasErrors());
+		$this->assertStringContainsString('references site "drop-site" which is pruned by this plan', $prunePlan->formatText());
+		$this->assertStringContainsString('references poller "drop-poller" which is pruned by this plan', $prunePlan->formatText());
+	}
 }

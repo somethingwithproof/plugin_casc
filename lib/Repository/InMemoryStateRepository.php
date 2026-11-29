@@ -546,6 +546,7 @@ final class InMemoryStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function recordPlan(string $planHash, string $actor, string $manifestSha256, int $actionCount, int $timestamp): void {
+		unset($this->plans[$planHash]);
 		$this->plans[$planHash] = [
 			'plan_hash'       => $planHash,
 			'created_at'      => $timestamp,

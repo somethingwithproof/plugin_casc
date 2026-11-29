@@ -113,7 +113,7 @@ final class TemplateBridge {
 	 * @param string $baseDir Base directory confining template references.
 	 * @param string|null $expectedSha256 Optional 64-char hex SHA-256 digest of the on-disk file.
 	 * @param list<callable(string, array<string, mixed>): mixed> $templateCompilers Optional registered YAML-to-XML compilers.
-	 * @return array{resolvedPath: string, sha256: string, isPackage: bool, xmlContent: ?string}
+	 * @return array{resolvedPath: string, sha256: string, isPackage: bool, xmlContent: ?string, xmlSha256: ?string, hashes: list<string>}
 	 */
 	public static function inspectTemplateFile(
 		string $relativePath,
@@ -194,6 +194,8 @@ final class TemplateBridge {
 				'sha256'       => $actualSha256,
 				'isPackage'    => true,
 				'xmlContent'   => null,
+				'xmlSha256'    => null,
+				'hashes'       => [],
 			];
 		}
 
@@ -214,6 +216,8 @@ final class TemplateBridge {
 				'sha256'       => $actualSha256,
 				'isPackage'    => false,
 				'xmlContent'   => $xml,
+				'xmlSha256'    => hash('sha256', $xml),
+				'hashes'       => self::extractHashes($xml),
 			];
 		}
 
@@ -224,6 +228,8 @@ final class TemplateBridge {
 			'sha256'       => $actualSha256,
 			'isPackage'    => false,
 			'xmlContent'   => $raw,
+			'xmlSha256'    => $actualSha256,
+			'hashes'       => self::extractHashes($raw),
 		];
 	}
 
@@ -329,7 +335,18 @@ final class TemplateBridge {
 				continue;
 			}
 
+			$claimedSha256 = null;
+			$claimedHashes = null;
+
 			if (is_array($compiled) && isset($compiled['xml']) && is_string($compiled['xml'])) {
+				if (array_key_exists('sha256', $compiled)) {
+					$claimedSha256 = $compiled['sha256'];
+				}
+
+				if (array_key_exists('hashes', $compiled)) {
+					$claimedHashes = $compiled['hashes'];
+				}
+
 				$compiled = $compiled['xml'];
 			}
 
@@ -341,6 +358,37 @@ final class TemplateBridge {
 
 			try {
 				self::validateTemplateXml($compiled, $relativePath);
+
+				if ($claimedSha256 !== null) {
+					$actualXmlSha = hash('sha256', $compiled);
+
+					if (!is_string($claimedSha256) || preg_match('/^[a-f0-9]{64}$/iD', $claimedSha256) !== 1 || !hash_equals(strtolower($claimedSha256), $actualXmlSha)) {
+						throw new CodecException(sprintf('Template "%s" compiler sha256 does not match compiled XML', $relativePath));
+					}
+				}
+
+				if ($claimedHashes !== null) {
+					if (!is_array($claimedHashes)) {
+						throw new CodecException(sprintf('Template "%s" compiler hashes metadata must be a list', $relativePath));
+					}
+
+					$normalizedClaimed = [];
+
+					foreach ($claimedHashes as $h) {
+						if (!is_string($h) || preg_match('/^[a-f0-9]{32}$/iD', $h) !== 1) {
+							throw new CodecException(sprintf('Template "%s" compiler hashes metadata contains an invalid hash', $relativePath));
+						}
+
+						$normalizedClaimed[] = strtolower($h);
+					}
+
+					$normalizedClaimed = array_values(array_unique($normalizedClaimed));
+					sort($normalizedClaimed, SORT_STRING);
+
+					if ($normalizedClaimed !== self::extractHashes($compiled)) {
+						throw new CodecException(sprintf('Template "%s" compiler hashes metadata does not match compiled XML', $relativePath));
+					}
+				}
 
 				return $compiled;
 			} catch (CodecException $validationError) {

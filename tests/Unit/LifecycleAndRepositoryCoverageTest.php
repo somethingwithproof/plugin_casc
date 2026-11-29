@@ -41,7 +41,39 @@ use Somethingwithproof\Casc\Settings;
 use Somethingwithproof\Casc\Ui\PagesRenderer;
 
 final class LifecycleAndRepositoryCoverageTest extends TestCase {
+	private const SAVED_GLOBALS = [
+		'__casc_log',
+		'__casc_options',
+		'__casc_mock',
+		'menu',
+		'tabs',
+		'settings',
+		'current_user',
+		'user_auth_realm_filenames',
+	];
+
+	/** @var array<string, array{exists: bool, value: mixed}> */
+	private array $savedGlobals = [];
+
+	private bool $hadSession = false;
+
+	/** @var array<array-key, mixed> */
+	private array $savedSession = [];
+
 	protected function setUp(): void {
+		$this->savedGlobals = [];
+
+		foreach (self::SAVED_GLOBALS as $key) {
+			$exists                     = array_key_exists($key, $GLOBALS);
+			$this->savedGlobals[$key]   = [
+				'exists' => $exists,
+				'value'  => $exists ? $GLOBALS[$key] : null,
+			];
+		}
+
+		$this->hadSession   = isset($_SESSION);
+		$this->savedSession = $this->hadSession ? $_SESSION : [];
+
 		$GLOBALS['__casc_log']     = [];
 		$GLOBALS['__casc_options'] = [];
 		$GLOBALS['__casc_mock']    = [];
@@ -58,18 +90,30 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		$GLOBALS['__casc_mock']    = [];
-		$GLOBALS['__casc_options'] = [];
-		$_SESSION                  = [];
+		foreach ($this->savedGlobals as $key => $snapshot) {
+			if ($snapshot['exists']) {
+				$GLOBALS[$key] = $snapshot['value'];
+			} else {
+				unset($GLOBALS[$key]);
+			}
+		}
+
+		if ($this->hadSession) {
+			$_SESSION = $this->savedSession;
+		} else {
+			unset($_SESSION);
+		}
 	}
 
 	public function testSchemaMigrateUpgradeAndUninstallPaths(): void {
-		$tablesCreated = [];
-		$executedSql   = [];
+		$tablesCreated       = [];
+		$executedSql         = [];
+		$storedSchemaVersion = '0';
+		$schemaVersionWrites = [];
 
-		$GLOBALS['__casc_mock']['db_fetch_cell_prepared'] = static function (string $sql, array $params) use (&$tablesCreated): mixed {
+		$GLOBALS['__casc_mock']['db_fetch_cell_prepared'] = static function (string $sql, array $params) use (&$tablesCreated, &$storedSchemaVersion): mixed {
 			if (str_contains($sql, 'FROM settings WHERE name = ?')) {
-				return '0';
+				return $storedSchemaVersion;
 			}
 
 			if (str_contains($sql, 'information_schema.TABLES')) {
@@ -101,8 +145,15 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 			return true;
 		};
 
-		$GLOBALS['__casc_mock']['db_execute_prepared'] = static function (string $sql, array $params) use (&$executedSql): bool {
+		$GLOBALS['__casc_mock']['db_execute_prepared'] = static function (string $sql, array $params) use (&$executedSql, &$storedSchemaVersion, &$schemaVersionWrites): bool {
 			$executedSql[] = $sql;
+
+			if (str_contains($sql, 'REPLACE INTO settings') && ($params[0] ?? null) === 'casc_schema_version') {
+				$storedSchemaVersion   = (string) ($params[1] ?? '0');
+				$schemaVersionWrites[] = $storedSchemaVersion;
+			} elseif (str_contains($sql, 'DELETE FROM settings WHERE name = ?') && ($params[0] ?? null) === 'casc_schema_version') {
+				$storedSchemaVersion = '0';
+			}
 
 			return true;
 		};
@@ -110,6 +161,8 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$schema = new Schema(false);
 		$this->assertFalse($schema->isCurrent());
 		$this->assertTrue($schema->migrate());
+		$this->assertSame([(string) Schema::VERSION], $schemaVersionWrites);
+		$this->assertTrue($schema->isCurrent());
 		$this->assertTrue($schema->pluginEnabled());
 		$this->assertTrue($schema->hooksRegistered());
 		$this->assertSame('0.1.0', $schema->recordedPluginVersion());
@@ -118,6 +171,7 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$schema->untrackTables();
 		$schema->forgetVersion();
 
+		$this->assertFalse($schema->isCurrent());
 		$this->assertNotEmpty($executedSql);
 
 		// Downgrade refusal when stored version > VERSION.
@@ -184,11 +238,29 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$this->assertSame(Schema::HOOKS, $hooksRegistered);
 		$this->assertCount(3, $realmsRegistered);
 
-		// Uninstall keep vs drop tables.
+		// Uninstall keep vs drop tables: assert distinct DB effects for each mode.
+		$uninstallCalls = [];
+		$GLOBALS['__casc_mock']['db_execute_prepared'] = static function (string $sql, array $params) use (&$uninstallCalls): bool {
+			$uninstallCalls[] = ['sql' => $sql, 'params' => $params];
+
+			return true;
+		};
+
 		$GLOBALS['__casc_options']['casc_uninstall_keep_tables'] = 'on';
 		plugin_casc_uninstall();
+		$keepSql = array_column($uninstallCalls, 'sql');
+		$this->assertCount(1, $keepSql);
+		$this->assertStringContainsString('DELETE FROM plugin_db_changes', $keepSql[0]);
+		$this->assertStringNotContainsString('DELETE FROM settings', implode("\n", $keepSql));
+
+		$uninstallCalls = [];
 		$GLOBALS['__casc_options']['casc_uninstall_keep_tables'] = '';
 		plugin_casc_uninstall();
+		$dropSql = array_column($uninstallCalls, 'sql');
+		$this->assertCount(1, $dropSql);
+		$this->assertStringContainsString('DELETE FROM settings WHERE name = ?', $dropSql[0]);
+		$this->assertSame(['casc_schema_version'], $uninstallCalls[0]['params']);
+		$this->assertStringNotContainsString('plugin_db_changes', implode("\n", $dropSql));
 
 		// Menu, settings, nav, and 3-tier realm inheritance.
 		$GLOBALS['__casc_mock']['get_current_page'] = static fn (): string => 'settings.php';
@@ -210,10 +282,23 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$GLOBALS['__casc_mock']['is_realm_allowed'] = static fn (int $realm): bool => $realm === 102;
 		$this->assertTrue(casc_page_allowed());
 
-		// Unauthenticated session defers view/operator realm.
-		$_SESSION = [];
-		casc_auth_alternate_realms();
-		$this->assertSame(-1, $GLOBALS['user_auth_realm_filenames']['casc_view.php']);
+		// Unauthenticated session defers view/operator realm; always drain static $deferred.
+		$savedPluginEnabled = $GLOBALS['__casc_mock']['api_plugin_is_enabled'] ?? null;
+		$_SESSION           = [];
+
+		try {
+			casc_auth_alternate_realms();
+			$this->assertSame(-1, $GLOBALS['user_auth_realm_filenames']['casc_view.php']);
+		} finally {
+			$GLOBALS['__casc_mock']['api_plugin_is_enabled'] = static fn (): bool => false;
+			casc_auth_alternate_realms();
+
+			if ($savedPluginEnabled === null) {
+				unset($GLOBALS['__casc_mock']['api_plugin_is_enabled']);
+			} else {
+				$GLOBALS['__casc_mock']['api_plugin_is_enabled'] = $savedPluginEnabled;
+			}
+		}
 
 		// Disabled plugin renders fallback box.
 		$GLOBALS['__casc_mock']['api_plugin_is_enabled'] = static fn (): bool => false;
@@ -258,11 +343,18 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$this->assertTrue(McpAbilities::userHasViewRealm(7));
 		$this->assertFalse(McpAbilities::userHasViewRealm(0));
 
-		// Extension hook fetch with mock DB rows.
-		$GLOBALS['__casc_mock']['db_fetch_assoc_prepared'] = static fn (string $sql, array $params): array => [
-			['name' => 'yaml', 'file' => 'setup.php', 'function' => PluginProviderExtensionTest::class . '::hookTemplateCompilerCallable'],
-		];
+		// Extension hook fetch with mock DB rows scoped to the requested hook.
+		$GLOBALS['__casc_mock']['db_fetch_assoc_prepared'] = static function (string $sql, array $params): array {
+			if (($params[0] ?? null) === 'casc_register_template_compilers') {
+				return [
+					['name' => 'yaml', 'file' => 'setup.php', 'function' => PluginProviderExtensionTest::class . '::hookTemplateCompilerCallable'],
+				];
+			}
+
+			return [];
+		};
 		$this->assertCount(1, casc_template_compilers());
+		$this->assertSame([], casc_fetch_extension_hooks('casc_register_providers'));
 	}
 
 	public function testCactiStateRepositoryCrudAndTreeAndReplicationPaths(): void {
@@ -320,7 +412,7 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 
 			return true;
 		};
-		$GLOBALS['__casc_mock']['get_item_xml'] = static fn (string $type, int $id): string => '<cacti/>';
+		$GLOBALS['__casc_mock']['get_item_xml'] = static fn (string $type, int $id, bool $followDeps): string => $followDeps ? '<cacti/>' : '';
 
 		$GLOBALS['__casc_mock']['db_fetch_assoc_prepared'] = static function (string $sql, array $params): array {
 			if (str_contains($sql, 'FROM poller WHERE id > 1')) {
@@ -460,6 +552,16 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 			'graph_templates' => ['Uptime'],
 		]));
 		$this->assertTrue($deviceSaved);
+		$sqlLog = [];
+		$this->assertSame(11, $repo->saveDevice([
+			'id'              => 11,
+			'hostname'        => '10.0.0.1',
+			'description'     => 'Core',
+			'data_queries'    => [],
+			'graph_templates' => [],
+		]));
+		$this->assertStringContainsString('DELETE FROM host_snmp_query WHERE host_id = ?', implode("\n", $sqlLog));
+		$this->assertStringContainsString('DELETE FROM host_graph WHERE host_id = ?', implode("\n", $sqlLog));
 		$repo->deleteDevice(11);
 		$this->assertSame(11, $deviceDel);
 

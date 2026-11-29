@@ -118,7 +118,7 @@ final class PollersProvider implements ResourceProvider {
 				'threads'   => is_numeric($row['threads'] ?? null) ? (int) $row['threads'] : 1,
 			];
 
-			foreach (['notes' => 'notes', 'timezone' => 'timezone', 'dbdefault' => 'dbdefault', 'dbhost' => 'dbhost', 'dbuser' => 'dbuser'] as $yamlKey => $dbCol) {
+			foreach (['notes' => 'notes', 'timezone' => 'timezone', 'dbdefault' => 'dbdefault', 'dbhost' => 'dbhost', 'dbuser' => 'dbuser', 'dbssl' => 'dbssl'] as $yamlKey => $dbCol) {
 				$val = is_scalar($row[$dbCol] ?? null) ? (string) $row[$dbCol] : '';
 
 				if ($val !== '') {
@@ -128,6 +128,10 @@ final class PollersProvider implements ResourceProvider {
 
 			if (is_numeric($row['dbport'] ?? null) && (int) $row['dbport'] !== 3306) {
 				$entry['dbport'] = (int) $row['dbport'];
+			}
+
+			if (is_numeric($row['dbretries'] ?? null) && (int) $row['dbretries'] !== 2) {
+				$entry['dbretries'] = (int) $row['dbretries'];
 			}
 
 			if (is_numeric($row['sync_interval'] ?? null)) {
@@ -378,7 +382,7 @@ final class PollersProvider implements ResourceProvider {
 	private function diffPoller(array $existing, array $entry, SecretResolver $secrets): array {
 		$diffs = [];
 
-		foreach (['hostname' => 'hostname', 'notes' => 'notes', 'timezone' => 'timezone', 'dbdefault' => 'dbdefault', 'dbhost' => 'dbhost', 'dbuser' => 'dbuser'] as $yamlKey => $dbCol) {
+		foreach (['hostname' => 'hostname', 'notes' => 'notes', 'timezone' => 'timezone', 'dbdefault' => 'dbdefault', 'dbhost' => 'dbhost', 'dbuser' => 'dbuser', 'dbssl' => 'dbssl'] as $yamlKey => $dbCol) {
 			if (!array_key_exists($yamlKey, $entry)) {
 				continue;
 			}
@@ -391,7 +395,7 @@ final class PollersProvider implements ResourceProvider {
 			}
 		}
 
-		foreach (['processes' => 'processes', 'threads' => 'threads', 'dbport' => 'dbport', 'syncInterval' => 'sync_interval'] as $yamlKey => $dbCol) {
+		foreach (['processes' => 'processes', 'threads' => 'threads', 'dbport' => 'dbport', 'dbretries' => 'dbretries', 'syncInterval' => 'sync_interval'] as $yamlKey => $dbCol) {
 			if (!array_key_exists($yamlKey, $entry)) {
 				continue;
 			}

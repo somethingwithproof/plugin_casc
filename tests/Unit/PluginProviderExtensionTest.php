@@ -137,6 +137,53 @@ final class PluginProviderExtensionTest extends TestCase {
 		// Faulty describeSchema callback was isolated without crashing schema generation.
 		$this->assertArrayNotHasKey('schema', $pluginsSchema['x-plugin-providers']['flakyschema']);
 		$this->assertNotEmpty($registry->faults());
+
+		// Anonymous provider schemas with local $defs/$ref receive distinct embedded $id resources,
+		// while schemas that already specify $id preserve their identifier.
+		$scopedRegistry = new ProviderRegistry();
+		$scopedRegistry->register(new PluginProviderDescriptor(
+			'anonref',
+			'1',
+			static fn (array $o): array => [],
+			static fn (array $c): array => [],
+			static fn (array $c, array $o): array => [],
+			static fn (array $c, string $h, array $o): array => ['ok' => true],
+			static fn (): array => [
+				'type'  => 'object',
+				'$defs' => [
+					'port' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 65535],
+				],
+				'properties' => [
+					'listenPort' => ['$ref' => '#/$defs/port'],
+				],
+			]
+		));
+		$scopedRegistry->register(new PluginProviderDescriptor(
+			'customid',
+			'1',
+			static fn (array $o): array => [],
+			static fn (array $c): array => [],
+			static fn (array $c, array $o): array => [],
+			static fn (array $c, string $h, array $o): array => ['ok' => true],
+			static fn (): array => [
+				'$id'        => 'https://example.org/schemas/customid.schema.json',
+				'type'       => 'object',
+				'properties' => ['enabled' => ['type' => 'boolean']],
+			]
+		));
+
+		$scopedService = new CascService(new InMemoryStateRepository(), new SecretResolver(), $scopedRegistry);
+		$scopedSchema  = $scopedService->describeSchema();
+		$allOf         = $scopedSchema['properties']['spec']['properties']['plugins']['properties']['installed']['items']['allOf'];
+		$bySlug        = [];
+
+		foreach ($allOf as $rule) {
+			$bySlug[$rule['if']['properties']['slug']['const']] = $rule['then']['properties']['config'];
+		}
+
+		$this->assertSame('https://cacti.net/schemas/casc/v1alpha1/plugins/anonref.schema.json', $bySlug['anonref']['$id']);
+		$this->assertSame('#/$defs/port', $bySlug['anonref']['properties']['listenPort']['$ref']);
+		$this->assertSame('https://example.org/schemas/customid.schema.json', $bySlug['customid']['$id']);
 	}
 
 	public function testYamlTemplateCompilationFaultIsolationAndInvalidXmlRejection(): void {
@@ -207,16 +254,18 @@ YAML;
 		$inspectedFromArray = TemplateBridge::inspectTemplateFile('templates/linux.yaml', $this->tempDir, null, [$arrayCompiler]);
 		$this->assertSame($validXml, $inspectedFromArray['xmlContent']);
 
-		// 3. Invalid compiled XML (XXE DOCTYPE, wrong root, malformed XML) is strictly rejected.
+		// 3. Invalid compiled XML (XXE DOCTYPE, wrong root, malformed XML, mismatched metadata) is strictly rejected.
 		$badOutputs = [
-			'xxe'       => '<!DOCTYPE foo [<!ENTITY x SYSTEM "file:///etc/passwd">]><cacti/>',
-			'wrongRoot' => '<notcacti><item/></notcacti>',
-			'malformed' => '<cacti><unclosed></cacti>',
-			'empty'     => '',
+			'xxe'           => '<!DOCTYPE foo [<!ENTITY x SYSTEM "file:///etc/passwd">]><cacti/>',
+			'wrongRoot'     => '<notcacti><item/></notcacti>',
+			'malformed'     => '<cacti><unclosed></cacti>',
+			'empty'         => '',
+			'bad_sha256'    => ['xml' => $validXml, 'sha256' => str_repeat('0', 64)],
+			'bad_hashes'    => ['xml' => $validXml, 'hashes' => [str_repeat('f', 32)]],
 		];
 
 		foreach ($badOutputs as $label => $badXml) {
-			$badCompiler = static fn (string $yaml, array $ctx): string => $badXml;
+			$badCompiler = static fn (string $yaml, array $ctx): mixed => $badXml;
 			$threw       = false;
 
 			try {
@@ -227,6 +276,61 @@ YAML;
 
 			$this->assertTrue($threw, 'Expected TemplateBridge to reject compiled output: ' . $label);
 		}
+	}
+
+	public function testCompiledYamlTemplateXmlIsCryptographicallyBoundToConfirmedPlan(): void {
+		$yamlTpl = "template:\n  name: Linux YAML\n";
+		file_put_contents($this->tempDir . '/templates/bound.yaml', $yamlTpl);
+
+		$xmlA = '<cacti><hash_0201020123456789abcdef0123456789abcdef><name>Version A</name></hash_0201020123456789abcdef0123456789abcdef></cacti>';
+		$xmlB = '<cacti><hash_0201020123456789abcdef0123456789abcdef><name>Version B</name></hash_0201020123456789abcdef0123456789abcdef></cacti>';
+
+		$manifest = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  templates:
+    - path: templates/bound.yaml
+YAML;
+		$doc = CascCodec::parse(CascCodec::YAML, $manifest);
+
+		// 1. Compiler upgraded between plan() and apply(): same source digest and hash count, different XML -> plan hash mismatch.
+		$currentXml = $xmlA;
+		$compiler   = static function (string $yaml, array $ctx) use (&$currentXml): string {
+			return $currentXml;
+		};
+		$repo    = new InMemoryStateRepository();
+		$service = new CascService($repo, new SecretResolver(), new ProviderRegistry(), '1.2.31', [$compiler]);
+
+		$planA = $service->plan($doc, ['baseDir' => $this->tempDir]);
+		$this->assertFalse($planA->hasErrors());
+		$this->assertSame(hash('sha256', $xmlA), $planA->actions[0]->changes['xmlSha256']['to']);
+
+		$currentXml = $xmlB;
+		$planB      = $service->plan($doc, ['baseDir' => $this->tempDir]);
+		$this->assertNotSame($planA->planHash, $planB->planHash);
+
+		$driftedApply = $service->apply($doc, $planA->planHash, 'admin', 'cli', ['baseDir' => $this->tempDir]);
+		$this->assertFalse($driftedApply->succeeded);
+		$this->assertStringContainsString('Plan hash mismatch', $driftedApply->errors[0]);
+		$this->assertSame([], $repo->importedTemplates);
+
+		// 2. Non-deterministic compiler changes XML between Applier's live plan() and TemplatesProvider::apply() -> refused & rolled back.
+		$callCount         = 0;
+		$flakyCompiler     = static function (string $yaml, array $ctx) use (&$callCount, $xmlA, $xmlB): string {
+			$callCount++;
+
+			// Call 1: operator plan(); Call 2: Applier live plan(); Call 3: TemplatesProvider::apply().
+			return $callCount <= 2 ? $xmlA : $xmlB;
+		};
+		$repo2    = new InMemoryStateRepository();
+		$service2 = new CascService($repo2, new SecretResolver(), new ProviderRegistry(), '1.2.31', [$flakyCompiler]);
+
+		$confirmed = $service2->plan($doc, ['baseDir' => $this->tempDir]);
+		$refused   = $service2->apply($doc, $confirmed->planHash, 'admin', 'cli', ['baseDir' => $this->tempDir]);
+		$this->assertFalse($refused->succeeded);
+		$this->assertStringContainsString('compiled XML drifted after planning', $refused->errors[0]);
+		$this->assertSame([], $repo2->importedTemplates);
 	}
 
 	public function testTemplateCompilerHookDiscoveryIsolatesFaults(): void {
