@@ -271,4 +271,188 @@ YAML;
 		$this->assertTrue($plan->hasErrors());
 		$this->assertSame(PlanAction::ERROR, $plan->actions[0]->operation);
 	}
+
+	public function testIsolatedDeviceAndPollerFieldUpdatesIncludingClearingAssociations(): void {
+		$repo = new InMemoryStateRepository();
+		$repo->savePoller([
+			'name'          => 'remote-1',
+			'hostname'      => 'poller1.internal',
+			'dbretries'     => 2,
+			'dbssl'         => '',
+			'processes'     => 2,
+			'threads'       => 4,
+			'sync_interval' => 7200,
+		]);
+		$repo->saveDevice([
+			'external_id'          => 'rtr-1',
+			'hostname'             => '10.10.0.1',
+			'description'          => 'Router 1',
+			'poller_id'            => 1,
+			'site_id'              => 0,
+			'snmp_version'         => 3,
+			'snmp_username'        => 'cacti_ro',
+			'snmp_context'         => 'ctx-old',
+			'snmp_engine_id'       => '80000001',
+			'data_queries'         => ['Interface Stats'],
+			'graph_templates'      => ['Uptime'],
+		]);
+
+		$service = new CascService($repo, new SecretResolver());
+
+		// 1. Isolated device updates (snmpContext, snmpEngineId, dataQueries, graphTemplates) including clearing lists.
+		$deviceCases = [
+			'snmpContext' => [
+				'snmpContext' => 'ctx-new',
+			],
+			'snmpEngineId' => [
+				'snmpEngineId' => '80000002',
+			],
+			'dataQueries_change' => [
+				'dataQueries' => ['Host MIB - CPU'],
+			],
+			'dataQueries_clear' => [
+				'dataQueries' => [],
+			],
+			'graphTemplates_change' => [
+				'graphTemplates' => ['Load Average'],
+			],
+			'graphTemplates_clear' => [
+				'graphTemplates' => [],
+			],
+		];
+
+		foreach ($deviceCases as $field => $patch) {
+			$doc = new \Somethingwithproof\Casc\Model\CascDocument(
+				\Somethingwithproof\Casc\Model\CascDocument::API_VERSION,
+				\Somethingwithproof\Casc\Model\CascDocument::KIND,
+				[],
+				[
+					'devices' => [
+						array_merge([
+							'key'          => 'rtr-1',
+							'hostname'     => '10.10.0.1',
+							'description'  => 'Router 1',
+							'snmpVersion'  => 3,
+							'snmpUsername' => 'cacti_ro',
+						], $patch),
+					],
+				]
+			);
+			$plan = $service->plan($doc);
+			$this->assertFalse($plan->hasErrors(), $field . ': ' . $plan->formatText());
+			$this->assertSame(1, $plan->counts()['update'], 'Expected isolated UPDATE for ' . $field);
+
+			$apply = $service->apply($doc, $plan->planHash, 'admin', 'cli');
+			$this->assertTrue($apply->succeeded, $field);
+			$this->assertFalse($service->plan($doc)->hasChanges(), 'Expected zero drift after applying ' . $field);
+		}
+
+		$savedDevice = $repo->getDevices()[0];
+		$this->assertSame('ctx-new', $savedDevice['snmp_context']);
+		$this->assertSame('80000002', $savedDevice['snmp_engine_id']);
+		$this->assertSame([], $savedDevice['data_queries']);
+		$this->assertSame([], $savedDevice['graph_templates']);
+
+		// 2. Isolated poller dbretries and dbssl updates.
+		$pollerCases = [
+			'dbretries' => "      dbretries: 5\n",
+			'dbssl'     => "      dbssl: 'on'\n",
+		];
+
+		foreach ($pollerCases as $field => $snippet) {
+			$yaml = "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  pollers:\n    - name: remote-1\n" . $snippet;
+			$doc  = CascCodec::parse(CascCodec::YAML, $yaml);
+			$plan = $service->plan($doc);
+			$this->assertFalse($plan->hasErrors(), $field . ': ' . $plan->formatText());
+			$this->assertSame(1, $plan->counts()['update'], 'Expected isolated poller UPDATE for ' . $field);
+
+			$apply = $service->apply($doc, $plan->planHash, 'admin', 'cli');
+			$this->assertTrue($apply->succeeded, $field);
+			$this->assertFalse($service->plan($doc)->hasChanges(), 'Expected zero drift after applying poller ' . $field);
+		}
+
+		$this->assertSame(5, $repo->pollers[2]['dbretries']);
+		$this->assertSame('on', $repo->pollers[2]['dbssl']);
+	}
+
+	public function testApplierIgnoresCallerSuppliedPlannedActionsAndPlanHashAndSupportsNumericResourceNames(): void {
+		$repo    = new InMemoryStateRepository();
+		$service = new CascService($repo, new SecretResolver());
+
+		$yaml = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  sites:
+    - name: "123"
+      city: Numeric Site
+  pollers:
+    - name: "456"
+      hostname: poller456.internal
+  devices:
+    - key: num-dev
+      hostname: 10.20.0.1
+      description: Numeric Ref Device
+      site: "123"
+      poller: "456"
+      snmpVersion: 2
+      snmpCommunity: public
+YAML;
+
+		$doc  = CascCodec::parse(CascCodec::YAML, $yaml);
+		$plan = $service->plan($doc);
+		$this->assertFalse($plan->hasErrors(), $plan->formatText());
+		$this->assertSame(3, $plan->counts()['create']);
+
+		// Caller attempting to inject plannedActions => [] or forged planHash must not suppress apply.
+		$apply = $service->apply($doc, $plan->planHash, 'admin', 'cli', [
+			'plannedActions' => [],
+			'planHash'       => str_repeat('0', 64),
+		]);
+		$this->assertTrue($apply->succeeded, implode('; ', $apply->errors));
+		$this->assertCount(3, $apply->applied);
+		$this->assertCount(1, $repo->getSites());
+		$this->assertCount(1, $repo->getDevices());
+		$this->assertFalse($service->plan($doc)->hasChanges());
+
+		// Padded site and poller references trim consistently across plan, diff, and apply.
+		$paddedYaml = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  devices:
+    - key: padded-dev
+      hostname: 10.20.0.2
+      description: Padded Ref Device
+      site: " 123 "
+      poller: " 456 "
+      snmpVersion: 2
+      snmpCommunity: public
+YAML;
+		$paddedDoc   = CascCodec::parse(CascCodec::YAML, $paddedYaml);
+		$paddedPlan  = $service->plan($paddedDoc);
+		$this->assertFalse($paddedPlan->hasErrors(), $paddedPlan->formatText());
+		$paddedApply = $service->apply($paddedDoc, $paddedPlan->planHash, 'admin', 'cli');
+		$this->assertTrue($paddedApply->succeeded, implode('; ', $paddedApply->errors));
+		$this->assertSame(1, $repo->devices[2]['site_id']);
+		$this->assertSame(2, $repo->devices[2]['poller_id']);
+		$this->assertFalse($service->plan($paddedDoc)->hasChanges());
+	}
+
+	public function testInMemoryStateRepositoryGetLatestPlanHonorsLastWriteOnTimestampTie(): void {
+		$repo  = new InMemoryStateRepository();
+		$hashA = str_repeat('a', 64);
+		$hashB = str_repeat('b', 64);
+		$mHash = str_repeat('c', 64);
+
+		$repo->recordPlan($hashA, 'alice', $mHash, 1, 1700000100);
+		$repo->recordPlan($hashB, 'bob', $mHash, 2, 1700000100);
+		$repo->recordPlan($hashA, 'carol', $mHash, 3, 1700000100);
+
+		$latest = $repo->getLatestPlan();
+		$this->assertNotNull($latest);
+		$this->assertSame($hashA, $latest['plan_hash']);
+		$this->assertSame('carol', $latest['actor']);
+		$this->assertSame(3, $latest['action_count']);
+	}
 }
