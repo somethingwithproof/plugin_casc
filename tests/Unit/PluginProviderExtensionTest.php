@@ -123,7 +123,7 @@ final class PluginProviderExtensionTest extends TestCase {
 		$this->assertSame('object', $schema['type']);
 		$this->assertSame(['apiVersion', 'kind'], $schema['required']);
 
-		foreach (['settings', 'sites', 'pollers', 'templates', 'devices', 'trees', 'plugins'] as $domain) {
+		foreach (['settings', 'sites', 'pollers', 'templates', 'devices', 'trees', 'plugins', 'external_links'] as $domain) {
 			$this->assertArrayHasKey($domain, $schema['properties']['spec']['properties']);
 		}
 

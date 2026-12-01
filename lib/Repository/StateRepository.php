@@ -114,6 +114,29 @@ interface StateRepository {
 	public function deleteSite(int $id): void;
 
 	/**
+	 * Fetch configured external navigation links.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function getExternalLinks(): array;
+
+	/**
+	 * Insert or update one external link and return its numeric ID.
+	 *
+	 * @param array<string, mixed> $link External link column map.
+	 * @return int Saved link ID.
+	 */
+	public function saveExternalLink(array $link): int;
+
+	/**
+	 * Delete an external navigation link by ID.
+	 *
+	 * @param int $id Link ID.
+	 * @return void
+	 */
+	public function deleteExternalLink(int $id): void;
+
+	/**
 	 * Fetch all poller rows.
 	 *
 	 * @return list<array<string, mixed>>
