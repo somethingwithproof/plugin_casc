@@ -34,6 +34,9 @@ final class ReadCachedStateRepository implements StateRepository {
 	private ?array $sites = null;
 
 	/** @var list<array<string, mixed>>|null */
+	private ?array $externalLinks = null;
+
+	/** @var list<array<string, mixed>>|null */
 	private ?array $pollers = null;
 
 	/** @var list<array{id: int, hash: string, name: string, class: string}>|null */
@@ -174,6 +177,38 @@ final class ReadCachedStateRepository implements StateRepository {
 	public function deleteSite(int $id): void {
 		$this->sites = null;
 		$this->inner->deleteSite($id);
+	}
+
+	/**
+	 * Return the cached or freshly loaded external-link rows.
+	 *
+	 * @return list<array<string, mixed>> External link rows.
+	 */
+	public function getExternalLinks(): array {
+		return $this->externalLinks ??= $this->inner->getExternalLinks();
+	}
+
+	/**
+	 * Save an external link and invalidate the cached table snapshot.
+	 *
+	 * @param array<string, mixed> $link Database column map.
+	 * @return int Saved link identifier.
+	 */
+	public function saveExternalLink(array $link): int {
+		$this->externalLinks = null;
+
+		return $this->inner->saveExternalLink($link);
+	}
+
+	/**
+	 * Delete an external link and invalidate the cached table snapshot.
+	 *
+	 * @param int $id Link identifier.
+	 * @return void
+	 */
+	public function deleteExternalLink(int $id): void {
+		$this->externalLinks = null;
+		$this->inner->deleteExternalLink($id);
 	}
 
 	/**
@@ -414,6 +449,7 @@ final class ReadCachedStateRepository implements StateRepository {
 	private function invalidateAll(): void {
 		$this->settings       = null;
 		$this->sites          = null;
+		$this->externalLinks  = null;
 		$this->pollers        = null;
 		$this->hostTemplates  = null;
 		$this->dataQueries    = null;

@@ -266,6 +266,72 @@ final class CactiStateRepository implements StateRepository {
 	}
 
 	/**
+	 * Fetch external navigation link rows in display order.
+	 *
+	 * @return list<array<string, mixed>> External link rows.
+	 */
+	public function getExternalLinks(): array {
+		return $this->normalizeRowList(db_fetch_assoc_prepared(
+			'SELECT id, sortorder, enabled, contentfile, title, style, extendedstyle, refresh '
+				. 'FROM external_links ORDER BY sortorder, id',
+			[],
+			true,
+			$this->connection
+		));
+	}
+
+	/**
+	 * Insert or update an external navigation link.
+	 *
+	 * @param array<string, mixed> $link Database column map.
+	 * @return int Saved link identifier.
+	 */
+	public function saveExternalLink(array $link): int {
+		$id     = isset($link['id']) && is_numeric($link['id']) ? (int) $link['id'] : 0;
+		$params = [
+			$this->int($link, 'sortorder', 0),
+			$this->str($link, 'enabled'),
+			$this->str($link, 'contentfile'),
+			$this->str($link, 'title'),
+			$this->str($link, 'style'),
+			$this->str($link, 'extendedstyle'),
+			$this->nullableInt($link, 'refresh'),
+		];
+
+		if ($id > 0) {
+			db_execute_prepared(
+				'UPDATE external_links SET sortorder = ?, enabled = ?, contentfile = ?, title = ?, style = ?, '
+				. 'extendedstyle = ?, refresh = ? WHERE id = ?',
+				array_merge($params, [$id]),
+				true,
+				$this->connection
+			);
+
+			return $id;
+		}
+
+		db_execute_prepared(
+			'INSERT INTO external_links (sortorder, enabled, contentfile, title, style, extendedstyle, refresh) '
+				. 'VALUES (?, ?, ?, ?, ?, ?, ?)',
+			$params,
+			true,
+			$this->connection
+		);
+
+		return (int) db_fetch_insert_id($this->connection);
+	}
+
+	/**
+	 * Delete an external navigation link by its identifier.
+	 *
+	 * @param int $id Link identifier.
+	 * @return void
+	 */
+	public function deleteExternalLink(int $id): void {
+		db_execute_prepared('DELETE FROM external_links WHERE id = ?', [$id], true, $this->connection);
+	}
+
+	/**
 	 * Fetch all poller rows ordered by ID.
 	 *
 	 * @return list<array<string, mixed>>
