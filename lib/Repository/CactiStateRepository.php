@@ -272,7 +272,8 @@ final class CactiStateRepository implements StateRepository {
 	 */
 	public function getExternalLinks(): array {
 		return $this->normalizeRowList(db_fetch_assoc_prepared(
-			'SELECT id, sortorder, enabled, contentfile, title, style, extendedstyle, refresh FROM external_links ORDER BY sortorder, id',
+			'SELECT id, sortorder, enabled, contentfile, title, style, extendedstyle, refresh '
+				. 'FROM external_links ORDER BY sortorder, id',
 			[],
 			true,
 			$this->connection
@@ -298,12 +299,24 @@ final class CactiStateRepository implements StateRepository {
 		];
 
 		if ($id > 0) {
-			db_execute_prepared('UPDATE external_links SET sortorder = ?, enabled = ?, contentfile = ?, title = ?, style = ?, extendedstyle = ?, refresh = ? WHERE id = ?', array_merge($params, [$id]), true, $this->connection);
+			db_execute_prepared(
+				'UPDATE external_links SET sortorder = ?, enabled = ?, contentfile = ?, title = ?, style = ?, '
+				. 'extendedstyle = ?, refresh = ? WHERE id = ?',
+				array_merge($params, [$id]),
+				true,
+				$this->connection
+			);
 
 			return $id;
 		}
 
-		db_execute_prepared('INSERT INTO external_links (sortorder, enabled, contentfile, title, style, extendedstyle, refresh) VALUES (?, ?, ?, ?, ?, ?, ?)', $params, true, $this->connection);
+		db_execute_prepared(
+			'INSERT INTO external_links (sortorder, enabled, contentfile, title, style, extendedstyle, refresh) '
+				. 'VALUES (?, ?, ?, ?, ?, ?, ?)',
+			$params,
+			true,
+			$this->connection
+		);
 
 		return (int) db_fetch_insert_id($this->connection);
 	}

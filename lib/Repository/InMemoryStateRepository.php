@@ -292,7 +292,12 @@ final class InMemoryStateRepository implements StateRepository {
 	 */
 	public function getExternalLinks(): array {
 		$rows = array_values($this->externalLinks);
-		usort($rows, static fn (array $a, array $b): int => [self::intValue($a['sortorder'] ?? null), self::intValue($a['id'] ?? null)] <=> [self::intValue($b['sortorder'] ?? null), self::intValue($b['id'] ?? null)]);
+		usort($rows, static function (array $a, array $b): int {
+			$left  = [self::intValue($a['sortorder'] ?? null), self::intValue($a['id'] ?? null)];
+			$right = [self::intValue($b['sortorder'] ?? null), self::intValue($b['id'] ?? null)];
+
+			return $left <=> $right;
+		});
 
 		return $rows;
 	}

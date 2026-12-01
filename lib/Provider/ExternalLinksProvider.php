@@ -73,7 +73,12 @@ final class ExternalLinksProvider implements ResourceProvider {
 	 */
 	public function export(StateRepository $repo, array $options = []): array {
 		$rows = $repo->getExternalLinks();
-		usort($rows, static fn (array $a, array $b): int => [self::intValue($a['sortorder'] ?? null), self::str($a['contentfile'] ?? '')] <=> [self::intValue($b['sortorder'] ?? null), self::str($b['contentfile'] ?? '')]);
+		usort($rows, static function (array $a, array $b): int {
+			$left  = [self::intValue($a['sortorder'] ?? null), self::str($a['contentfile'] ?? '')];
+			$right = [self::intValue($b['sortorder'] ?? null), self::str($b['contentfile'] ?? '')];
+
+			return $left <=> $right;
+		});
 		$spec = [];
 
 		foreach ($rows as $row) {
@@ -130,7 +135,8 @@ final class ExternalLinksProvider implements ResourceProvider {
 				continue;
 			}
 
-			$unknown = array_diff(array_map('strval', array_keys($entry)), ['contentFile', 'title', 'style', 'extendedStyle', 'enabled', 'sortOrder', 'refresh']);
+			$allowed = ['contentFile', 'title', 'style', 'extendedStyle', 'enabled', 'sortOrder', 'refresh'];
+			$unknown = array_diff(array_map('strval', array_keys($entry)), $allowed);
 			foreach ($unknown as $field) {
 				$errors[] = $prefix . '.' . $field . ' is not a supported field';
 			}
@@ -159,7 +165,8 @@ final class ExternalLinksProvider implements ResourceProvider {
 
 			$seen[$key] = true;
 
-			if (array_key_exists('extendedStyle', $entry) && (!is_string($entry['extendedStyle']) || strlen($entry['extendedStyle']) > 50)) {
+			if (array_key_exists('extendedStyle', $entry)
+				&& (!is_string($entry['extendedStyle']) || strlen($entry['extendedStyle']) > 50)) {
 				$errors[] = $prefix . '.extendedStyle must be a string of at most 50 bytes';
 			}
 
@@ -167,11 +174,13 @@ final class ExternalLinksProvider implements ResourceProvider {
 				$errors[] = $prefix . '.enabled must be a boolean';
 			}
 
-			if (isset($entry['sortOrder']) && (!is_int($entry['sortOrder']) || $entry['sortOrder'] < 0 || $entry['sortOrder'] > 2147483647)) {
+			if (isset($entry['sortOrder'])
+				&& (!is_int($entry['sortOrder']) || $entry['sortOrder'] < 0 || $entry['sortOrder'] > 2147483647)) {
 				$errors[] = $prefix . '.sortOrder must be an integer between 0 and 2147483647';
 			}
 
-			if (array_key_exists('refresh', $entry) && $entry['refresh'] !== null && (!is_int($entry['refresh']) || $entry['refresh'] < 0 || $entry['refresh'] > 4294967295)) {
+			if (array_key_exists('refresh', $entry) && $entry['refresh'] !== null
+				&& (!is_int($entry['refresh']) || $entry['refresh'] < 0 || $entry['refresh'] > 4294967295)) {
 				$errors[] = $prefix . '.refresh must be null or an integer between 0 and 4294967295';
 			}
 		}
@@ -206,7 +215,12 @@ final class ExternalLinksProvider implements ResourceProvider {
 			$key = self::key(self::str($row['contentfile'] ?? ''));
 
 			if ($key === '' || isset($live[$key])) {
-				return [new PlanAction($this->domain(), PlanAction::ERROR, $key, sprintf('Duplicate or empty external link contentFile "%s" exists in database; resolve manually before planning', $key))];
+				$message = sprintf(
+					'Duplicate or empty external link contentFile "%s" exists in database; resolve manually before planning',
+					$key
+				);
+
+				return [new PlanAction($this->domain(), PlanAction::ERROR, $key, $message)];
 			}
 
 			$live[$key] = $row;
@@ -225,9 +239,14 @@ final class ExternalLinksProvider implements ResourceProvider {
 			$current = $live[$key] ?? null;
 
 			if ($current === null) {
-				$actions[] = new PlanAction($this->domain(), PlanAction::CREATE, $key, sprintf('Create external link "%s"', $contentFile));
+				$actions[] = new PlanAction(
+					$this->domain(), PlanAction::CREATE, $key, sprintf('Create external link "%s"', $contentFile)
+				);
 				if (preg_match('#^http://#i', $contentFile)) {
-					$actions[] = new PlanAction($this->domain(), PlanAction::WARNING, $key, 'External link uses HTTP; use HTTPS when the target supports it');
+					$actions[] = new PlanAction(
+						$this->domain(), PlanAction::WARNING, $key,
+						'External link uses HTTP; use HTTPS when the target supports it'
+					);
 				}
 
 				continue;
@@ -236,18 +255,26 @@ final class ExternalLinksProvider implements ResourceProvider {
 			$diffs = $this->diff($current, $entry);
 
 			if ($diffs !== []) {
-				$actions[] = new PlanAction($this->domain(), PlanAction::UPDATE, $key, sprintf('Update external link "%s"', $contentFile), $diffs);
+				$actions[] = new PlanAction(
+					$this->domain(), PlanAction::UPDATE, $key, sprintf('Update external link "%s"', $contentFile), $diffs
+				);
 			}
 
 			if (preg_match('#^http://#i', $contentFile)) {
-				$actions[] = new PlanAction($this->domain(), PlanAction::WARNING, $key, 'External link uses HTTP; use HTTPS when the target supports it');
+				$actions[] = new PlanAction(
+					$this->domain(), PlanAction::WARNING, $key,
+					'External link uses HTTP; use HTTPS when the target supports it'
+				);
 			}
 		}
 
 		if (is_array($options['prune'] ?? null) && in_array($this->domain(), $options['prune'], true)) {
 			foreach ($live as $key => $row) {
 				if (!isset($desiredKeys[$key])) {
-					$actions[] = new PlanAction($this->domain(), PlanAction::DELETE, $key, sprintf('Prune unmanaged external link "%s"', self::str($row['contentfile'] ?? '')));
+					$actions[] = new PlanAction(
+						$this->domain(), PlanAction::DELETE, $key,
+						sprintf('Prune unmanaged external link "%s"', self::str($row['contentfile'] ?? ''))
+					);
 				}
 			}
 		}
@@ -356,7 +383,8 @@ final class ExternalLinksProvider implements ResourceProvider {
 			'id'           => is_numeric($existing['id'] ?? null) ? (int) $existing['id'] : 0,
 			'contentfile'  => $key,
 			'enabled'      => (($entry['enabled'] ?? (($existing['enabled'] ?? '') === 'on')) ? 'on' : ''),
-			'sortorder'    => $entry['sortOrder'] ?? (is_numeric($existing['sortorder'] ?? null) ? (int) $existing['sortorder'] : 0),
+			'sortorder'    => $entry['sortOrder']
+				?? (is_numeric($existing['sortorder'] ?? null) ? (int) $existing['sortorder'] : 0),
 			'refresh'      => array_key_exists('refresh', $entry) ? $entry['refresh'] : ($existing['refresh'] ?? null),
 		];
 
