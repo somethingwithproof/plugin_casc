@@ -184,6 +184,7 @@ final class InMemoryStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function triggerReplication(string $class = 'all'): void {
+		$this->maybeFail('triggerReplication');
 		$this->replications[] = $class;
 
 		foreach ($this->pollers as $id => $poller) {

@@ -359,7 +359,7 @@ YAML);
 		$encoded = json_encode($sections, JSON_THROW_ON_ERROR);
 		$this->assertStringNotContainsString('/run/secrets', $encoded);
 
-		// api_register_resources returns canonical plugin_api descriptor referencing schema/casc.schema.yaml.
+		// api_register_resources returns canonical plugin_rest descriptor referencing schema/casc.schema.yaml.
 		$existing = [['plugin' => 'other', 'collection' => 'otherHealth', 'realm_read' => 'other_view.php', 'handlers' => ['list' => static fn (): array => []]]];
 		$combined = ApiResources::register(
 			$existing,

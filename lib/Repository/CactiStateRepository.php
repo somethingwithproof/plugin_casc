@@ -45,7 +45,9 @@ final class CactiStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function beginTransaction(): void {
-		db_begin_transaction($this->connection);
+		if (!db_begin_transaction($this->connection)) {
+			throw new \RuntimeException('Cacti could not start the database transaction.');
+		}
 	}
 
 	/**
@@ -54,7 +56,9 @@ final class CactiStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function commit(): void {
-		db_commit_transaction($this->connection);
+		if (!db_commit_transaction($this->connection)) {
+			throw new \RuntimeException('Cacti could not commit the database transaction.');
+		}
 	}
 
 	/**
@@ -63,7 +67,9 @@ final class CactiStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function rollback(): void {
-		db_rollback_transaction($this->connection);
+		if (!db_rollback_transaction($this->connection)) {
+			throw new \RuntimeException('Cacti could not roll back the database transaction.');
+		}
 	}
 
 	/**
@@ -73,7 +79,7 @@ final class CactiStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function triggerReplication(string $class = 'all'): void {
-		db_execute_prepared("UPDATE poller SET requires_sync = 'on' WHERE id > 1", [], true, $this->connection);
+		$this->executeWrite("UPDATE poller SET requires_sync = 'on' WHERE id > 1", []);
 
 		if (!function_exists('replicate_out') && is_file($this->libraryPath . '/poller.php')) {
 			include_once($this->libraryPath . '/poller.php');
@@ -166,7 +172,7 @@ final class CactiStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function setSetting(string $name, string $value): void {
-		db_execute_prepared('REPLACE INTO settings (name, value) VALUES (?, ?)', [$name, $value], true, $this->connection);
+		$this->executeWrite('REPLACE INTO settings (name, value) VALUES (?, ?)', [$name, $value]);
 	}
 
 	/**
@@ -176,7 +182,7 @@ final class CactiStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function deleteSetting(string $name): void {
-		db_execute_prepared('DELETE FROM settings WHERE name = ?', [$name], true, $this->connection);
+		$this->executeWrite('DELETE FROM settings WHERE name = ?', [$name]);
 	}
 
 	/**
@@ -205,7 +211,7 @@ final class CactiStateRepository implements StateRepository {
 		$id = isset($site['id']) && is_numeric($site['id']) ? (int) $site['id'] : 0;
 
 		if ($id > 0) {
-			db_execute_prepared(
+			$this->executeWrite(
 				'UPDATE sites SET name = ?, address1 = ?, address2 = ?, city = ?, state = ?, postal_code = ?, country = ?, timezone = ?, latitude = ?, longitude = ?, zoom = ?, alternate_id = ?, notes = ? WHERE id = ?',
 				[
 					$this->str($site, 'name'),
@@ -222,15 +228,13 @@ final class CactiStateRepository implements StateRepository {
 					$this->str($site, 'alternate_id'),
 					$this->nullableStr($site, 'notes'),
 					$id,
-				],
-				true,
-				$this->connection
+				]
 			);
 
 			return $id;
 		}
 
-		db_execute_prepared(
+		$this->executeWrite(
 			'INSERT INTO sites (name, address1, address2, city, state, postal_code, country, timezone, latitude, longitude, zoom, alternate_id, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 			[
 				$this->str($site, 'name'),
@@ -246,9 +250,7 @@ final class CactiStateRepository implements StateRepository {
 				$this->nullableInt($site, 'zoom'),
 				$this->str($site, 'alternate_id'),
 				$this->nullableStr($site, 'notes'),
-			],
-			true,
-			$this->connection
+			]
 		);
 
 		return (int) db_fetch_insert_id($this->connection);
@@ -261,8 +263,8 @@ final class CactiStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function deleteSite(int $id): void {
-		db_execute_prepared('UPDATE host SET site_id = 0 WHERE site_id = ?', [$id], true, $this->connection);
-		db_execute_prepared('DELETE FROM sites WHERE id = ?', [$id], true, $this->connection);
+		$this->executeWrite('UPDATE host SET site_id = 0 WHERE site_id = ?', [$id]);
+		$this->executeWrite('DELETE FROM sites WHERE id = ?', [$id]);
 	}
 
 	/**
@@ -291,7 +293,7 @@ final class CactiStateRepository implements StateRepository {
 		$id = isset($poller['id']) && is_numeric($poller['id']) ? (int) $poller['id'] : 0;
 
 		if ($id > 0) {
-			db_execute_prepared(
+			$this->executeWrite(
 				'UPDATE poller SET disabled = ?, name = ?, notes = ?, timezone = ?, hostname = ?, dbdefault = ?, dbhost = ?, dbuser = ?, dbpass = ?, dbport = ?, dbretries = ?, dbssl = ?, processes = ?, threads = ?, sync_interval = ? WHERE id = ?',
 				[
 					$this->str($poller, 'disabled'),
@@ -310,15 +312,13 @@ final class CactiStateRepository implements StateRepository {
 					$this->int($poller, 'threads', 1),
 					$this->int($poller, 'sync_interval', 7200),
 					$id,
-				],
-				true,
-				$this->connection
+				]
 			);
 
 			return $id;
 		}
 
-		db_execute_prepared(
+		$this->executeWrite(
 			'INSERT INTO poller (disabled, name, notes, timezone, hostname, dbdefault, dbhost, dbuser, dbpass, dbport, dbretries, dbssl, processes, threads, sync_interval) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 			[
 				$this->str($poller, 'disabled'),
@@ -336,9 +336,7 @@ final class CactiStateRepository implements StateRepository {
 				$this->int($poller, 'processes', 1),
 				$this->int($poller, 'threads', 1),
 				$this->int($poller, 'sync_interval', 7200),
-			],
-			true,
-			$this->connection
+			]
 		);
 
 		return (int) db_fetch_insert_id($this->connection);
@@ -355,7 +353,7 @@ final class CactiStateRepository implements StateRepository {
 			throw new \RuntimeException('Primary poller (id=1) cannot be deleted');
 		}
 
-		db_execute_prepared('DELETE FROM poller WHERE id = ?', [$id], true, $this->connection);
+		$this->executeWrite('DELETE FROM poller WHERE id = ?', [$id]);
 	}
 
 	/**
@@ -584,9 +582,11 @@ final class CactiStateRepository implements StateRepository {
 			throw new \RuntimeException('Cacti api_device_save() is unavailable');
 		}
 
-		if ($hostId > 0) {
-			$this->syncDeviceAssociations($hostId, $device);
+		if ($hostId <= 0) {
+			throw new \RuntimeException('Cacti could not save the device.');
 		}
+
+		$this->syncDeviceAssociations($hostId, $device);
 
 		return $hostId;
 	}
@@ -661,34 +661,30 @@ final class CactiStateRepository implements StateRepository {
 		$id = $this->int($tree, 'id', 0);
 
 		if ($id > 0) {
-			db_execute_prepared(
+			$this->executeWrite(
 				'UPDATE graph_tree SET name = ?, enabled = ?, sort_type = ? WHERE id = ?',
 				[
 					$this->str($tree, 'name'),
 					$this->str($tree, 'enabled', 'on'),
 					$this->int($tree, 'sort_type', 1),
 					$id,
-				],
-				true,
-				$this->connection
+				]
 			);
 		} else {
-			db_execute_prepared(
+			$this->executeWrite(
 				'INSERT INTO graph_tree (name, enabled, sort_type) VALUES (?, ?, ?)',
 				[
 					$this->str($tree, 'name'),
 					$this->str($tree, 'enabled', 'on'),
 					$this->int($tree, 'sort_type', 1),
-				],
-				true,
-				$this->connection
+				]
 			);
 
 			$id = (int) db_fetch_insert_id($this->connection);
 		}
 
 		if ($id > 0 && isset($tree['items']) && is_array($tree['items'])) {
-			db_execute_prepared('DELETE FROM graph_tree_items WHERE graph_tree_id = ?', [$id], true, $this->connection);
+			$this->executeWrite('DELETE FROM graph_tree_items WHERE graph_tree_id = ?', [$id]);
 			$this->insertTreeItems($id, 0, array_values($tree['items']));
 		}
 
@@ -702,8 +698,8 @@ final class CactiStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function deleteTree(int $id): void {
-		db_execute_prepared('DELETE FROM graph_tree_items WHERE graph_tree_id = ?', [$id], true, $this->connection);
-		db_execute_prepared('DELETE FROM graph_tree WHERE id = ?', [$id], true, $this->connection);
+		$this->executeWrite('DELETE FROM graph_tree_items WHERE graph_tree_id = ?', [$id]);
+		$this->executeWrite('DELETE FROM graph_tree WHERE id = ?', [$id]);
 	}
 
 	/**
@@ -769,7 +765,7 @@ final class CactiStateRepository implements StateRepository {
 	 * @return int Inserted audit row ID.
 	 */
 	public function recordAudit(array $entry): int {
-		db_execute_prepared(
+		$this->executeWrite(
 			'INSERT INTO plugin_casc_audit (occurred_at, actor, source, action, plan_hash, status, created_count, updated_count, deleted_count, summary_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 			[
 				$this->int($entry, 'occurred_at', time()),
@@ -782,9 +778,7 @@ final class CactiStateRepository implements StateRepository {
 				$this->int($entry, 'updated_count', 0),
 				$this->int($entry, 'deleted_count', 0),
 				$this->str($entry, 'summary_json', '{}'),
-			],
-			true,
-			$this->connection
+			]
 		);
 
 		return (int) db_fetch_insert_id($this->connection);
@@ -819,7 +813,7 @@ final class CactiStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function recordPlan(string $planHash, string $actor, string $manifestSha256, int $actionCount, int $timestamp): void {
-		db_execute_prepared(
+		$this->executeWrite(
 			'REPLACE INTO plugin_casc_plan (plan_hash, created_at, actor, manifest_sha256, action_count) VALUES (?, ?, ?, ?, ?)',
 			[
 				substr($planHash, 0, 64),
@@ -827,9 +821,7 @@ final class CactiStateRepository implements StateRepository {
 				substr($actor, 0, 64),
 				substr($manifestSha256, 0, 64),
 				$actionCount,
-			],
-			true,
-			$this->connection
+			]
 		);
 	}
 
@@ -861,6 +853,18 @@ final class CactiStateRepository implements StateRepository {
 			'manifest_sha256' => $this->str($row, 'manifest_sha256'),
 			'action_count'    => $this->int($row, 'action_count', 0),
 		];
+	}
+
+	/**
+	 * Execute a state change or interrupt the apply transaction on failure.
+	 *
+	 * @param string $sql Prepared SQL write.
+	 * @param list<mixed> $params Bound SQL arguments.
+	 */
+	private function executeWrite(string $sql, array $params): void {
+		if (!db_execute_prepared($sql, $params, true, $this->connection)) {
+			throw new \RuntimeException('Cacti database write failed.');
+		}
 	}
 
 	/**
@@ -930,28 +934,22 @@ final class CactiStateRepository implements StateRepository {
 			}
 
 			foreach ($keepIds as $dqId) {
-				db_execute_prepared(
+				$this->executeWrite(
 					'REPLACE INTO host_snmp_query (host_id, snmp_query_id, sort_field, title_format, reindex_method) VALUES (?, ?, "", "", 1)',
-					[$hostId, $dqId],
-					true,
-					$this->connection
+					[$hostId, $dqId]
 				);
 			}
 
 			if ($keepIds === []) {
-				db_execute_prepared(
+				$this->executeWrite(
 					'DELETE FROM host_snmp_query WHERE host_id = ?',
-					[$hostId],
-					true,
-					$this->connection
+					[$hostId]
 				);
 			} else {
 				$placeholders = implode(', ', array_fill(0, count($keepIds), '?'));
-				db_execute_prepared(
+				$this->executeWrite(
 					"DELETE FROM host_snmp_query WHERE host_id = ? AND snmp_query_id NOT IN ($placeholders)",
-					array_merge([$hostId], array_values($keepIds)),
-					true,
-					$this->connection
+					array_merge([$hostId], array_values($keepIds))
 				);
 			}
 		}
@@ -981,28 +979,22 @@ final class CactiStateRepository implements StateRepository {
 			}
 
 			foreach ($keepIds as $gtId) {
-				db_execute_prepared(
+				$this->executeWrite(
 					'REPLACE INTO host_graph (host_id, graph_template_id) VALUES (?, ?)',
-					[$hostId, $gtId],
-					true,
-					$this->connection
+					[$hostId, $gtId]
 				);
 			}
 
 			if ($keepIds === []) {
-				db_execute_prepared(
+				$this->executeWrite(
 					'DELETE FROM host_graph WHERE host_id = ?',
-					[$hostId],
-					true,
-					$this->connection
+					[$hostId]
 				);
 			} else {
 				$placeholders = implode(', ', array_fill(0, count($keepIds), '?'));
-				db_execute_prepared(
+				$this->executeWrite(
 					"DELETE FROM host_graph WHERE host_id = ? AND graph_template_id NOT IN ($placeholders)",
-					array_merge([$hostId], array_values($keepIds)),
-					true,
-					$this->connection
+					array_merge([$hostId], array_values($keepIds))
 				);
 			}
 		}
@@ -1096,11 +1088,9 @@ final class CactiStateRepository implements StateRepository {
 			}
 
 			if (isset($item['header']) && is_string($item['header'])) {
-				db_execute_prepared(
+				$this->executeWrite(
 					'INSERT INTO graph_tree_items (parent, position, graph_tree_id, title, host_id, site_id, local_graph_id) VALUES (?, ?, ?, ?, 0, 0, 0)',
-					[$parentId, $position++, $treeId, $item['header']],
-					true,
-					$this->connection
+					[$parentId, $position++, $treeId, $item['header']]
 				);
 
 				$newId = (int) db_fetch_insert_id($this->connection);
@@ -1116,11 +1106,9 @@ final class CactiStateRepository implements StateRepository {
 				$hostId = $this->resolveDeviceIdByNaturalKey($item['device']);
 
 				if ($hostId > 0) {
-					db_execute_prepared(
+					$this->executeWrite(
 						'INSERT INTO graph_tree_items (parent, position, graph_tree_id, title, host_id, site_id, local_graph_id) VALUES (?, ?, ?, "", ?, 0, 0)',
-						[$parentId, $position++, $treeId, $hostId],
-						true,
-						$this->connection
+						[$parentId, $position++, $treeId, $hostId]
 					);
 				} else {
 					Log::warning(sprintf('Tree item skipped: unresolved device "%s"', $item['device']));
@@ -1133,11 +1121,9 @@ final class CactiStateRepository implements StateRepository {
 				$siteId = (int) db_fetch_cell_prepared('SELECT id FROM sites WHERE name = ? LIMIT 1', [$item['site']], '', true, $this->connection);
 
 				if ($siteId > 0) {
-					db_execute_prepared(
+					$this->executeWrite(
 						'INSERT INTO graph_tree_items (parent, position, graph_tree_id, title, host_id, site_id, local_graph_id) VALUES (?, ?, ?, "", 0, ?, 0)',
-						[$parentId, $position++, $treeId, $siteId],
-						true,
-						$this->connection
+						[$parentId, $position++, $treeId, $siteId]
 					);
 				}
 			}

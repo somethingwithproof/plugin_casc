@@ -325,6 +325,47 @@ function casc_service(): \Somethingwithproof\Casc\Engine\CascService {
 }
 
 /**
+ * Plan a merged configuration or apply the previously confirmed CasC plan.
+ *
+ * @param array<string, mixed> $document Parsed CactiConfig manifest.
+ * @param string $confirm CasC plan hash, or an empty string for a preview.
+ * @param string $actor User or CLI identity for auditing.
+ * @param string $source Entry point for the audit record.
+ * @return array{succeeded: bool, planHash: string, message: string, errors: list<string>}
+ */
+function casc_reconcile_document(array $document, string $confirm, string $actor, string $source): array {
+	$error = 'CasC could not process this configuration. Check the manifest with the CasC validate command.';
+
+	if (PHP_SAPI !== 'cli' && !api_plugin_user_realm_auth('casc_admin.php')) {
+		$error = 'The CasC Admin realm is required to reconcile controller configuration.';
+	} elseif (casc_boot()) {
+		try {
+			$manifest = \Somethingwithproof\Casc\Model\DocumentSchema::build(new \Somethingwithproof\Casc\Codec\ParsedTree($document));
+			$service  = casc_service();
+
+			if ($confirm === '') {
+				$plan = $service->plan($manifest, [], $actor, false);
+				if (!$plan->hasErrors()) {
+					return ['succeeded' => true, 'planHash' => $plan->planHash, 'message' => 'CasC plan ready.', 'errors' => []];
+				}
+			} else {
+				$result = $service->apply($manifest, $confirm, $actor, $source);
+				return [
+					'succeeded' => $result->succeeded,
+					'planHash' => $result->planHash,
+					'message' => $result->succeeded ? 'CasC applied the confirmed configuration.' : 'CasC refused or failed to apply the configuration.',
+					'errors' => $result->errors,
+				];
+			}
+		} catch (\Exception $exception) {
+			// Manifest validation may include configuration values. Use a public error here.
+		}
+	}
+
+	return ['succeeded' => false, 'planHash' => '', 'message' => $error, 'errors' => [$error]];
+}
+
+/**
  * Cacti config_arrays hook: register Console menu entries and trigger deferred upgrades.
  *
  * @return void
@@ -549,7 +590,7 @@ function casc_doctor_register_debug_info($context = array()): array {
 }
 
 /**
- * plugin_api api_register_resources hook: register read and plan CasC API
+ * plugin_rest api_register_resources hook: register read and plan CasC API
  * resource descriptors referencing schema/casc.schema.yaml.
  *
  * @param mixed $resources Existing resource list passed through the hook.
