@@ -26,6 +26,7 @@ use Somethingwithproof\Casc\Extension\ProviderRegistry;
 use Somethingwithproof\Casc\Model\CascDocument;
 use Somethingwithproof\Casc\Model\CrossParameterValidator;
 use Somethingwithproof\Casc\Provider\DevicesProvider;
+use Somethingwithproof\Casc\Provider\ExternalLinksProvider;
 use Somethingwithproof\Casc\Provider\PluginsProvider;
 use Somethingwithproof\Casc\Provider\PollersProvider;
 use Somethingwithproof\Casc\Provider\SettingsProvider;
@@ -37,7 +38,7 @@ use Somethingwithproof\Casc\Secret\SecretResolver;
 
 /**
  * High-level CasC orchestration facade shared by CLI, Web UI, MCP, Doctor, and
- * optional plugin_yaml/plugin_api schema consumers.
+ * optional plugin_yaml/plugin_rest schema consumers.
  */
 final class CascService {
 	public const JSON_SCHEMA_DRAFT = 'https://json-schema.org/draft/2020-12/schema';
@@ -69,6 +70,7 @@ final class CascService {
 			new DevicesProvider(),
 			new TreesProvider(),
 			new PluginsProvider($this->pluginRegistry),
+			new ExternalLinksProvider(),
 		]);
 
 		$this->applier = new Applier($this->planner);

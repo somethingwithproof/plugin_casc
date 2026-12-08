@@ -33,6 +33,9 @@ final class InMemoryStateRepository implements StateRepository {
 	public array $sites = [];
 
 	/** @var array<int, array<string, mixed>> */
+	public array $externalLinks = [];
+
+	/** @var array<int, array<string, mixed>> */
 	public array $pollers = [];
 
 	/** @var list<array{id: int, hash: string, name: string, class: string}> */
@@ -74,6 +77,7 @@ final class InMemoryStateRepository implements StateRepository {
 	public ?string $failOnOperation = null;
 
 	private int $nextSiteId   = 1;
+	private int $nextExternalLinkId = 1;
 	private int $nextPollerId = 2;
 	private int $nextDeviceId = 1;
 	private int $nextTreeId   = 1;
@@ -117,12 +121,14 @@ final class InMemoryStateRepository implements StateRepository {
 		$this->snapshot = [
 			'settings'     => $this->settings,
 			'sites'        => $this->sites,
+			'externalLinks' => $this->externalLinks,
 			'pollers'      => $this->pollers,
 			'devices'      => $this->devices,
 			'trees'        => $this->trees,
 			'plugins'      => $this->plugins,
 			'imported'     => $this->importedTemplates,
 			'nextSiteId'   => $this->nextSiteId,
+			'nextExternalLinkId' => $this->nextExternalLinkId,
 			'nextPollerId' => $this->nextPollerId,
 			'nextDeviceId' => $this->nextDeviceId,
 			'nextTreeId'   => $this->nextTreeId,
@@ -152,6 +158,8 @@ final class InMemoryStateRepository implements StateRepository {
 		$settings = $this->snapshot['settings'];
 		/** @var array<int, array<string, mixed>> $sites */
 		$sites = $this->snapshot['sites'];
+		/** @var array<int, array<string, mixed>> $externalLinks */
+		$externalLinks = $this->snapshot['externalLinks'];
 		/** @var array<int, array<string, mixed>> $pollers */
 		$pollers = $this->snapshot['pollers'];
 		/** @var array<int, array<string, mixed>> $devices */
@@ -165,12 +173,14 @@ final class InMemoryStateRepository implements StateRepository {
 
 		$this->settings          = $settings;
 		$this->sites             = $sites;
+		$this->externalLinks     = $externalLinks;
 		$this->pollers           = $pollers;
 		$this->devices           = $devices;
 		$this->trees             = $trees;
 		$this->plugins           = $plugins;
 		$this->importedTemplates = $imported;
 		$this->nextSiteId        = is_int($this->snapshot['nextSiteId']) ? $this->snapshot['nextSiteId'] : 1;
+		$this->nextExternalLinkId = is_int($this->snapshot['nextExternalLinkId']) ? $this->snapshot['nextExternalLinkId'] : 1;
 		$this->nextPollerId      = is_int($this->snapshot['nextPollerId']) ? $this->snapshot['nextPollerId'] : 2;
 		$this->nextDeviceId      = is_int($this->snapshot['nextDeviceId']) ? $this->snapshot['nextDeviceId'] : 1;
 		$this->nextTreeId        = is_int($this->snapshot['nextTreeId']) ? $this->snapshot['nextTreeId'] : 1;
@@ -184,6 +194,7 @@ final class InMemoryStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function triggerReplication(string $class = 'all'): void {
+		$this->maybeFail('triggerReplication');
 		$this->replications[] = $class;
 
 		foreach ($this->pollers as $id => $poller) {
@@ -273,6 +284,54 @@ final class InMemoryStateRepository implements StateRepository {
 	public function deleteSite(int $id): void {
 		$this->maybeFail('deleteSite');
 		unset($this->sites[$id]);
+	}
+
+	/**
+	 * Fetch in-memory external links in display order.
+	 *
+	 * @return list<array<string, mixed>> External link rows.
+	 */
+	public function getExternalLinks(): array {
+		$rows = array_values($this->externalLinks);
+		usort($rows, static function (array $a, array $b): int {
+			$left  = [self::intValue($a['sortorder'] ?? null), self::intValue($a['id'] ?? null)];
+			$right = [self::intValue($b['sortorder'] ?? null), self::intValue($b['id'] ?? null)];
+
+			return $left <=> $right;
+		});
+
+		return $rows;
+	}
+
+	/**
+	 * Insert or update an in-memory external link.
+	 *
+	 * @param array<string, mixed> $link Database column map.
+	 * @return int Saved link identifier.
+	 */
+	public function saveExternalLink(array $link): int {
+		$this->maybeFail('saveExternalLink');
+		$id = isset($link['id']) && is_int($link['id']) && $link['id'] > 0 ? $link['id'] : $this->nextExternalLinkId++;
+
+		if ($id >= $this->nextExternalLinkId) {
+			$this->nextExternalLinkId = $id + 1;
+		}
+
+		$link['id'] = $id;
+		$this->externalLinks[$id] = $link;
+
+		return $id;
+	}
+
+	/**
+	 * Delete an in-memory external link by its identifier.
+	 *
+	 * @param int $id Link identifier.
+	 * @return void
+	 */
+	public function deleteExternalLink(int $id): void {
+		$this->maybeFail('deleteExternalLink');
+		unset($this->externalLinks[$id]);
 	}
 
 	/**
@@ -518,6 +577,7 @@ final class InMemoryStateRepository implements StateRepository {
 	 * @return int Inserted audit ID.
 	 */
 	public function recordAudit(array $entry): int {
+		$this->maybeFail('recordAudit');
 		$id          = $this->nextAuditId++;
 		$entry['id'] = $id;
 		array_unshift($this->audits, $entry);
@@ -591,5 +651,15 @@ final class InMemoryStateRepository implements StateRepository {
 		if ($this->failOnOperation === $op) {
 			throw new \RuntimeException('Simulated failure in ' . $op);
 		}
+	}
+
+	/**
+	 * Convert numeric repository values to integers for stable ordering.
+	 *
+	 * @param mixed $value Candidate value.
+	 * @return int Integer value or zero.
+	 */
+	private static function intValue(mixed $value): int {
+		return is_numeric($value) ? (int) $value : 0;
 	}
 }

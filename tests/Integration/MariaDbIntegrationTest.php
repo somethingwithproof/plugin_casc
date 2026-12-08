@@ -100,7 +100,7 @@ YAML;
 		$metrics = $collector->collect();
 		$this->assertSame(0, $metrics['providers_registered']);
 		$this->assertSame(0, $metrics['drift_items']);
-		$this->assertGreaterThanOrEqual(3, (int) $metrics['last_plan_actions']);
+		$this->assertSame(count($plan->actions), (int) $metrics['last_plan_actions']);
 		$this->assertIsInt($metrics['last_apply_ms']);
 		$this->assertGreaterThanOrEqual(0, $metrics['last_apply_ms']);
 		$this->assertSame(0, $metrics['validation_errors']);
@@ -111,5 +111,28 @@ YAML;
 			'/^providers_registered:\d+ drift_items:\d+ last_plan_actions:\d+ last_apply_ms:\d+ validation_errors:\d+ secret_dirs_configured:\d+$/',
 			$formatted
 		);
+	}
+
+	public function testPruningExternalLinksRemovesOnlyTheirUserAndGroupGrants(): void {
+		$service = casc_service();
+		$doc = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: casc-keep.php\n      title: Keep\n      style: CONSOLE\n    - contentFile: casc-delete.php\n      title: Delete\n      style: CONSOLE\n");
+		$result = $service->apply($doc, $service->plan($doc)->planHash);
+		$this->assertTrue($result->succeeded, implode(', ', $result->errors));
+		$ids = [];
+		foreach (['casc-keep.php', 'casc-delete.php'] as $link) {
+			$id = (int) db_fetch_cell_prepared('SELECT id FROM external_links WHERE contentfile = ?', [$link]);
+			$this->assertGreaterThan(0, $id);
+			$ids[] = $id;
+			db_execute_prepared('INSERT INTO user_auth_realm (realm_id, user_id) VALUES (?, ?)', [$id + 10000, 1]);
+			db_execute_prepared('INSERT INTO user_auth_group_realm (realm_id, group_id) VALUES (?, ?)', [$id + 10000, 1]);
+		}
+		$keep = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: casc-keep.php\n      title: Keep\n      style: CONSOLE\n");
+		$options = ['prune' => ['external_links']];
+		$result = $service->apply($keep, $service->plan($keep, $options)->planHash, 'ci', 'cli', $options);
+		$this->assertTrue($result->succeeded, implode(', ', $result->errors));
+		foreach (['user_auth_realm', 'user_auth_group_realm'] as $table) {
+			$this->assertSame(1, (int) db_fetch_cell_prepared("SELECT COUNT(*) FROM $table WHERE realm_id = ?", [$ids[0] + 10000]));
+			$this->assertSame(0, (int) db_fetch_cell_prepared("SELECT COUNT(*) FROM $table WHERE realm_id = ?", [$ids[1] + 10000]));
+		}
 	}
 }

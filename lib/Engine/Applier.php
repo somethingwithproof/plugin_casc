@@ -74,14 +74,16 @@ final class Applier {
 		$needsPollerCache = false;
 		$livePlanHash     = '';
 
-		$repo->beginTransaction();
-
+		$inTransaction = false;
 		try {
+			$repo->beginTransaction();
+			$inTransaction = true;
 			$livePlan     = $this->planner->plan($repo, $document, $secrets, $options);
 			$livePlanHash = $livePlan->planHash;
 
 			if ($livePlan->hasErrors()) {
 				$repo->rollback();
+				$inTransaction = false;
 				$errors = [];
 
 				foreach ($livePlan->actions as $action) {
@@ -90,27 +92,20 @@ final class Applier {
 					}
 				}
 
-				$durationMs = self::elapsedMs($startNs);
-				$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, 'refused', [], $errors, $durationMs);
-
-				return new ApplyResult(false, $livePlanHash, [], $errors, false, false, $auditId);
+				return $this->auditedResult($repo, $actor, $source, $livePlanHash, 'refused', [], $errors, self::elapsedMs($startNs));
 			}
 
 			if (!hash_equals($livePlanHash, $confirm)) {
 				$repo->rollback();
+				$inTransaction = false;
 				$error      = sprintf('Plan hash mismatch (expected %s, live %s); controller state drifted since planning. Re-run plan.', $confirm, $livePlanHash);
-				$durationMs = self::elapsedMs($startNs);
-				$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, 'drifted', [], [$error], $durationMs);
-
-				return new ApplyResult(false, $livePlanHash, [], [$error], false, false, $auditId);
+				return $this->auditedResult($repo, $actor, $source, $livePlanHash, 'drifted', [], [$error], self::elapsedMs($startNs));
 			}
 
 			if (!$livePlan->hasChanges()) {
 				$repo->commit();
-				$durationMs = self::elapsedMs($startNs);
-				$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, 'noop', [], [], $durationMs);
-
-				return new ApplyResult(true, $livePlanHash, [], [], false, false, $auditId);
+				$inTransaction = false;
+				return $this->auditedResult($repo, $actor, $source, $livePlanHash, 'noop', [], [], self::elapsedMs($startNs));
 			}
 
 			/** @var array<string, list<PlanAction>> $actionsByDomain */
@@ -156,26 +151,76 @@ final class Applier {
 
 			$repo->commit();
 		} catch (\Throwable $e) {
-			$repo->rollback();
-			$error      = 'Apply aborted and rolled back: ' . $e->getMessage();
-			$durationMs = self::elapsedMs($startNs);
-			$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash !== '' ? $livePlanHash : $confirm, 'failed', [], [$error], $durationMs);
-
-			return new ApplyResult(false, $livePlanHash !== '' ? $livePlanHash : $confirm, [], [$error], false, false, $auditId);
+			$error = 'Apply failed: ' . $e->getMessage();
+			if ($inTransaction) {
+				try {
+					$repo->rollback();
+				} catch (\Throwable) {
+					$error .= ' Unable to confirm rollback. Check the controller state before retrying.';
+				}
+			}
+			return $this->auditedResult($repo, $actor, $source, $livePlanHash !== '' ? $livePlanHash : $confirm, 'failed', [], [$error], self::elapsedMs($startNs));
 		}
 
+		$errors = [];
+		$replicated = false;
+		$cacheUpdated = false;
 		if ($needsReplication) {
-			$repo->triggerReplication('all');
+			try {
+				$repo->triggerReplication('all');
+				$replicated = true;
+			} catch (\Throwable) {
+				$errors[] = 'Configuration committed. Remote poller synchronization failed.';
+			}
 		}
 
 		if ($needsPollerCache) {
-			$repo->triggerPollerCacheUpdate(null);
+			try {
+				$repo->triggerPollerCacheUpdate(null);
+				$cacheUpdated = true;
+			} catch (\Throwable) {
+				$errors[] = 'Configuration committed. Poller cache update failed.';
+			}
 		}
 
-		$durationMs = self::elapsedMs($startNs);
-		$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, 'succeeded', $applied, [], $durationMs);
+		return $this->auditedResult($repo, $actor, $source, $livePlanHash, $errors === [] ? 'succeeded' : 'failed', $applied, $errors, self::elapsedMs($startNs), $replicated, $cacheUpdated);
+	}
 
-		return new ApplyResult(true, $livePlanHash, $applied, [], $needsReplication, $needsPollerCache, $auditId);
+	/**
+	 * Return the execution details even when the separate audit insert fails.
+	 *
+	 * @param StateRepository $repo Active repository.
+	 * @param string $actor Operator identity.
+	 * @param string $source Invocation channel.
+	 * @param string $planHash Live plan hash or requested hash if planning failed.
+	 * @param string $status Audit status before the insert.
+	 * @param list<PlanAction> $applied Committed actions.
+	 * @param list<string> $errors Errors from the operation or its recovery.
+	 * @param int $durationMs Elapsed apply time.
+	 * @param bool $replicated Whether remote replication succeeded.
+	 * @param bool $cacheUpdated Whether the poller cache was updated.
+	 * @return ApplyResult Execution outcome and available audit ID.
+	 */
+	private function auditedResult(
+		StateRepository $repo,
+		string $actor,
+		string $source,
+		string $planHash,
+		string $status,
+		array $applied,
+		array $errors,
+		int $durationMs,
+		bool $replicated = false,
+		bool $cacheUpdated = false,
+	): ApplyResult {
+		try {
+			$auditId = $this->writeAudit($repo, $actor, $source, $planHash, $status, $applied, $errors, $durationMs);
+		} catch (\Throwable) {
+			$auditId = 0;
+			$errors[] = ($applied !== [] ? 'Configuration committed. ' : '') . 'Could not record the apply audit.';
+		}
+
+		return new ApplyResult($errors === [], $planHash, $applied, $errors, $replicated, $cacheUpdated, $auditId);
 	}
 
 	/**

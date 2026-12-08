@@ -29,7 +29,9 @@ use Somethingwithproof\Casc\Codec\ParsedTree;
  */
 final class DocumentSchema {
 	private const TOP_KEYS  = ['apiVersion', 'kind', 'metadata', 'spec', 'reference'];
-	private const SPEC_KEYS = ['settings', 'sites', 'pollers', 'templates', 'devices', 'trees', 'plugins'];
+	private const SPEC_KEYS = [
+		'settings', 'sites', 'pollers', 'templates', 'devices', 'trees', 'plugins', 'external_links',
+	];
 
 	/**
 	 * Validate a parsed YAML or XML tree and construct a CascDocument.

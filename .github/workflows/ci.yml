@@ -230,7 +230,7 @@ jobs:
         working-directory: cacti/plugins/casc
         env:
           CACTI_PATH: ${{ github.workspace }}/cacti
-        run: vendor/bin/phpunit -c phpunit-integration.xml
+        run: composer test:integration
 
       - name: Smoke-test CLI export, validate, drift, plan, and apply
         working-directory: cacti

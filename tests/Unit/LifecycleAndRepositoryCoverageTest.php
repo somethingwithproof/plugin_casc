@@ -357,6 +357,110 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$this->assertSame([], casc_fetch_extension_hooks('casc_register_providers'));
 	}
 
+	public function testFailedSiteInsertDoesNotReturnAStaleId(): void {
+		$GLOBALS['__casc_mock']['db_execute_prepared'] = static fn (): bool => false;
+		$this->expectException(\RuntimeException::class);
+		$this->expectExceptionMessage('Cacti database write failed.');
+
+		(new CactiStateRepository('/nonexistent/lib'))->saveSite(['name' => 'test-site']);
+	}
+
+	public function testFailedExternalLinkMutationsThrow(): void {
+		$GLOBALS['__casc_mock']['db_execute_prepared'] = static fn (): bool => false;
+		$repo = new CactiStateRepository('/nonexistent/lib');
+		foreach ([fn () => $repo->saveExternalLink([]), fn () => $repo->saveExternalLink(['id' => 1]), fn () => $repo->deleteExternalLink(1)] as $write) {
+			try {
+				$write();
+				$this->fail('External link write failure was ignored');
+			} catch (\RuntimeException $error) {
+				$this->assertSame('Cacti database write failed.', $error->getMessage());
+			}
+		}
+	}
+
+	public function testRealmDeletionStopsOnFirstFailureWithoutRetryingIndividualWrites(): void {
+		$writes = [];
+		$GLOBALS['__casc_mock']['db_execute_prepared'] = static function (string $sql, array $params, bool $retry) use (&$writes): bool {
+			$writes[] = [$sql, $params, $retry];
+			return count($writes) === 1;
+		};
+		try {
+			(new CactiStateRepository('/nonexistent/lib'))->deleteExternalLink(7);
+			$this->fail('Expected realm cleanup failure');
+		} catch (\RuntimeException $error) {
+			$this->assertSame('Cacti database write failed.', $error->getMessage());
+		}
+		$this->assertSame([
+			['DELETE FROM external_links WHERE id = ?', [7], false],
+			['DELETE FROM user_auth_realm WHERE realm_id = ?', [10007], false],
+		], $writes);
+	}
+
+	public function testFailedAuditAfterRollbackFailurePreservesOriginalErrors(): void {
+		$service = casc_service();
+		$doc = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  sites:\n    - name: test-site\n");
+		$plan = $service->plan($doc);
+		$GLOBALS['__casc_mock']['db_execute_prepared'] = static fn (): bool => false;
+		$GLOBALS['__casc_mock']['db_rollback_transaction'] = static fn (): bool => false;
+		$result = $service->apply($doc, $plan->planHash);
+		$this->assertFalse($result->succeeded);
+		$this->assertSame(0, $result->auditId);
+		$this->assertSame([], $result->applied);
+		$this->assertStringContainsString('database write failed', $result->errors[0]);
+		$this->assertStringContainsString('Unable to confirm rollback', $result->errors[0]);
+		$this->assertSame('Could not record the apply audit.', $result->errors[1]);
+	}
+
+	public function testReplicationSkipsLoopbackAndAttemptsEveryRemoteAfterFailures(): void {
+		$GLOBALS['__casc_mock']['db_fetch_assoc_prepared'] = static fn (): array => [
+			['id' => 2, 'dbhost' => 'localhost'], ['id' => 3, 'dbhost' => '127.0.0.1'],
+			['id' => 4, 'dbhost' => 'a'], ['id' => 5, 'dbhost' => 'b'], ['id' => 6, 'dbhost' => 'c'],
+		];
+		$attempts = [];
+		$GLOBALS['__casc_mock']['replicate_out'] = static function (int $id) use (&$attempts): bool {
+			$attempts[] = $id;
+			return match ($id) {
+				4 => false,
+				5 => throw new \RuntimeException('connection lost'),
+				default => true,
+			};
+		};
+		try {
+			(new CactiStateRepository('/nonexistent/lib'))->triggerReplication();
+			$this->fail('Expected remote poller failures');
+		} catch (\RuntimeException $error) {
+			$this->assertSame('Replication failed for pollers 4, 5.', $error->getMessage());
+		}
+		$this->assertSame([4, 5, 6], $attempts);
+	}
+
+	public function testReconciliationUsesTheSameTrustedDirectoryForTemplatePreviewAndImport(): void {
+		$dir = sys_get_temp_dir() . '/casc-template-' . bin2hex(random_bytes(8));
+		mkdir($dir);
+		$manifest = ['apiVersion' => 'cacti.net/v1alpha1', 'kind' => 'CactiConfig', 'spec' => ['templates' => [['path' => 'router.xml']]]];
+		$xml = '<cacti><hash_0201020123456789abcdef0123456789abcdef><name>Router</name></hash_0201020123456789abcdef0123456789abcdef></cacti>';
+		$imports = [];
+		$GLOBALS['__casc_mock']['import_xml_data'] = static function (string $payload) use (&$imports): bool {
+			$imports[] = $payload;
+			return true;
+		};
+		try {
+			$this->assertFalse(casc_reconcile_document($manifest, '', 'test', 'cli')['succeeded']);
+			$this->assertFalse(casc_reconcile_document($manifest, '', 'test', 'cli', $dir)['succeeded']);
+			file_put_contents($dir . '/router.xml', $xml);
+			$preview = casc_reconcile_document($manifest, '', 'test', 'cli', $dir);
+			$this->assertTrue($preview['succeeded'], $preview['message']);
+			$result = casc_reconcile_document($manifest, $preview['planHash'], 'test', 'cli', $dir);
+			$this->assertTrue($result['succeeded'], implode(', ', $result['errors']));
+			$this->assertSame([$xml], $imports);
+		} finally {
+			if (is_file($dir . '/router.xml')) {
+				unlink($dir . '/router.xml');
+			}
+			rmdir($dir);
+		}
+	}
+
 	public function testCactiStateRepositoryCrudAndTreeAndReplicationPaths(): void {
 		$sqlLog       = [];
 		$replicated   = [];
@@ -429,6 +533,10 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 
 			if (str_contains($sql, 'FROM sites')) {
 				return [['id' => 1, 'name' => 'sjc1', 'city' => 'San Jose']];
+			}
+
+			if (str_contains($sql, 'FROM external_links')) {
+				return [['id' => 3, 'sortorder' => 10, 'enabled' => 'on', 'contentfile' => 'status/overview.php', 'title' => 'Status', 'style' => 'CONSOLE', 'extendedstyle' => '', 'refresh' => 60]];
 			}
 
 			if (str_contains($sql, 'FROM poller ORDER BY')) {
@@ -529,6 +637,31 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$this->assertSame(42, $repo->saveSite(['name' => 'new-site']));
 		$this->assertSame(5, $repo->saveSite(['id' => 5, 'name' => 'upd-site']));
 		$repo->deleteSite(5);
+
+		$this->assertCount(1, $repo->getExternalLinks());
+		$this->assertSame(42, $repo->saveExternalLink([
+			'sortorder' => 10,
+			'enabled' => 'on',
+			'contentfile' => 'status/new.php',
+			'title' => 'New',
+			'style' => 'TAB',
+			'extendedstyle' => '',
+			'refresh' => null,
+		]));
+		$this->assertSame(3, $repo->saveExternalLink([
+			'id' => 3,
+			'sortorder' => 11,
+			'enabled' => '',
+			'contentfile' => 'status/overview.php',
+			'title' => 'Status',
+			'style' => 'CONSOLE',
+			'extendedstyle' => '',
+			'refresh' => 0,
+		]));
+		$repo->deleteExternalLink(3);
+		$this->assertStringContainsString('UPDATE external_links SET', implode("\n", $sqlLog));
+		$this->assertStringContainsString('INSERT INTO external_links', implode("\n", $sqlLog));
+		$this->assertStringContainsString('DELETE FROM external_links', implode("\n", $sqlLog));
 
 		$this->assertCount(1, $repo->getPollers());
 		$this->assertSame(42, $repo->savePoller(['name' => 'remote']));

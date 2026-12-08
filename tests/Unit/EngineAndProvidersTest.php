@@ -150,6 +150,46 @@ YAML;
 		$this->assertFalse($service->plan(CascCodec::parse(CascCodec::XML, $exportedXml))->hasChanges());
 	}
 
+	public function testFailedReplicationReportsCommittedChangesAndRecordsFailedAudit(): void {
+		$repo = new InMemoryStateRepository();
+		$service = new CascService($repo, new SecretResolver());
+		$doc = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  sites:\n    - name: test-site\n      city: Toronto\n");
+		$plan = $service->plan($doc);
+		$repo->failOnOperation = 'triggerReplication';
+		$result = $service->apply($doc, $plan->planHash, 'operator', 'cli');
+		$this->assertFalse($result->succeeded);
+		$this->assertFalse($result->replicationTriggered);
+		$this->assertNotEmpty($result->applied);
+		$this->assertStringContainsString('Configuration committed', $result->errors[0]);
+		$this->assertSame('failed', $repo->audits[0]['status']);
+		$this->assertFalse($service->plan($doc)->hasChanges());
+	}
+
+	public function testFailedAuditPreservesCommittedAndDriftedOutcomes(): void {
+		$repo = new InMemoryStateRepository();
+		$service = new CascService($repo, new SecretResolver());
+		$doc = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  sites:\n    - name: audit-test\n");
+		$plan = $service->plan($doc);
+		$repo->failOnOperation = 'recordAudit';
+		$refused = $service->apply($doc, str_repeat('0', 64));
+		$this->assertStringContainsString('Plan hash mismatch', $refused->errors[0]);
+		$this->assertStringContainsString('audit', $refused->errors[1]);
+		$this->assertSame(0, $refused->auditId);
+		$this->assertSame([], $refused->applied);
+
+		$result = $service->apply($doc, $plan->planHash);
+		$this->assertFalse($result->succeeded);
+		$this->assertSame(0, $result->auditId);
+		$this->assertCount(1, $result->applied);
+		$this->assertTrue($result->replicationTriggered);
+		$this->assertSame(['Configuration committed. Could not record the apply audit.'], $result->errors);
+		$after = $service->plan($doc);
+		$this->assertFalse($after->hasChanges());
+		$noop = $service->apply($doc, $after->planHash);
+		$this->assertFalse($noop->succeeded);
+		$this->assertSame(['Could not record the apply audit.'], $noop->errors);
+	}
+
 	public function testApplyAbortsWhenLiveStateDriftsAfterPlan(): void {
 		$repo    = new InMemoryStateRepository();
 		$service = new CascService($repo, new SecretResolver());
@@ -270,6 +310,67 @@ YAML;
 		$plan = $service->plan($doc);
 		$this->assertTrue($plan->hasErrors());
 		$this->assertSame(PlanAction::ERROR, $plan->actions[0]->operation);
+	}
+
+	public function testExternalLinksProviderRoundTripsSafePathsAndPlansPrune(): void {
+		$repo    = new InMemoryStateRepository();
+		$service = new CascService($repo, new SecretResolver());
+		$yaml = <<<'YAML'
+apiVersion: cacti.net/v1alpha1
+kind: CactiConfig
+spec:
+  external_links:
+    - contentFile: status/overview.php
+      title: Status
+      style: CONSOLE
+      sortOrder: 3
+      refresh: 60
+    - contentFile: https://example.test/metrics
+      title: Metrics
+      style: TAB
+      enabled: false
+      extendedStyle: report-tab
+YAML;
+		$doc  = CascCodec::parse(CascCodec::YAML, $yaml);
+		$plan = $service->plan($doc);
+
+		$this->assertFalse($plan->hasErrors());
+		$this->assertSame(2, $plan->counts()['create']);
+		$result = $service->apply($doc, $plan->planHash, 'admin', 'cli');
+		$this->assertTrue($result->succeeded);
+		$this->assertTrue($result->replicationTriggered);
+		$this->assertSame('on', $repo->externalLinks[1]['enabled']);
+		$this->assertSame('', $repo->externalLinks[2]['enabled']);
+		$this->assertSame(60, $repo->externalLinks[1]['refresh']);
+
+		$exported = $service->export(CascCodec::YAML);
+		$this->assertFalse($service->plan(CascCodec::parse(CascCodec::YAML, $exported))->hasChanges());
+
+		$unsafe = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: ../config.php\n      title: Unsafe\n      style: CONSOLE\n");
+		$this->assertTrue($service->plan($unsafe)->hasErrors());
+		$unexpected = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: status/other.php\n      title: Unexpected\n      style: CONSOLE\n      arbitrary: value\n");
+		$this->assertTrue($service->plan($unexpected)->hasErrors());
+		$provider = new \Somethingwithproof\Casc\Provider\ExternalLinksProvider();
+		$secrets = new SecretResolver();
+		$link = ['contentFile' => '123', 'title' => str_repeat('x', 20), 'style' => 'CONSOLE'];
+		$this->assertSame([], $provider->validate([$link + ['sortOrder' => 0]], $secrets));
+		$this->assertNotEmpty($provider->validate([array_merge($link, ['contentFile' => 'https://example.test/a b'])], $secrets));
+		$this->assertSame([], $provider->validate([array_merge($link, ['contentFile' => 'https://example.test/a%20b'])], $secrets));
+		$this->assertNotEmpty($provider->validate([array_merge($link, ['title' => ' ' . $link['title']])], $secrets));
+		$this->assertNotEmpty($provider->validate([$link + ['sortOrder' => null]], $secrets));
+		$numericRepo = new InMemoryStateRepository();
+		$numericRepo->saveExternalLink(['id' => 1, 'contentfile' => '123', 'enabled' => null]);
+		$provider->apply($numericRepo, [$link], $secrets);
+		$this->assertSame('', $numericRepo->externalLinks[1]['enabled']);
+		$actions = $provider->plan($numericRepo, [], $secrets, ['prune' => ['external_links']]);
+		$this->assertSame(PlanAction::DELETE, $actions[0]->operation);
+		$this->assertSame('123', $actions[0]->naturalKey);
+		$outOfRange = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: status/other.php\n      title: Too long refresh\n      style: CONSOLE\n      refresh: 4294967296\n");
+		$this->assertTrue($service->plan($outOfRange)->hasErrors());
+
+		$pruneDocument = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: status/overview.php\n      title: Status\n      style: CONSOLE\n");
+		$prune = $service->plan($pruneDocument, ['prune' => ['external_links']]);
+		$this->assertSame(1, $prune->counts()['delete']);
 	}
 
 	public function testIsolatedDeviceAndPollerFieldUpdatesIncludingClearingAssociations(): void {

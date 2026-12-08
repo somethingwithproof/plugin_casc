@@ -41,6 +41,7 @@ final class Planner {
 		'devices',
 		'trees',
 		'plugins',
+		'external_links',
 	];
 
 	/** @var array<string, ResourceProvider> */

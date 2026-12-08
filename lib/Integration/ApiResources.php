@@ -26,8 +26,8 @@ use Somethingwithproof\Casc\Pages;
 use Somethingwithproof\Casc\Settings;
 
 /**
- * Plain-array API resource descriptors exposed to plugin_api via the
- * api_register_resources hook without any hard dependency on plugin_api.
+ * Plain-array API resource descriptors exposed to plugin_rest via the
+ * api_register_resources hook without any hard dependency on plugin_rest.
  */
 final class ApiResources {
 	/**
@@ -36,12 +36,12 @@ final class ApiResources {
 	private const SCHEMA_PATH = 'schema/casc.schema.yaml';
 
 	/**
-	 * Return canonical plugin_api resource descriptors for plugin_casc.
+	 * Return canonical plugin_rest resource descriptors for plugin_casc.
 	 *
 	 * @param mixed                           $resources        Optional existing resources list passed by hook.
 	 * @param (callable(): CascService)|null  $serviceFactory   Optional lazy CascService factory.
 	 * @param (callable(): Settings)|null     $settingsProvider Optional lazy Settings factory.
-	 * @return list<array<string, mixed>> Canonical plugin_api resource descriptors.
+	 * @return list<array<string, mixed>> Canonical plugin_rest resource descriptors.
 	 */
 	public static function register(
 		mixed $resources = [],
@@ -72,7 +72,7 @@ final class ApiResources {
 	}
 
 	/**
-	 * Build canonical plain-array descriptors for plugin_api's api_register_resources hook.
+	 * Build canonical plain-array descriptors for plugin_rest's api_register_resources hook.
 	 *
 	 * @param (callable(): CascService)|null $serviceFactory   Optional lazy CascService factory.
 	 * @param (callable(): Settings)|null    $settingsProvider Optional lazy Settings factory.
