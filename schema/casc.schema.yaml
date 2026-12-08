@@ -56,7 +56,10 @@ config:
       description: Graph tree hierarchies and item assignments keyed by tree name.
     plugins:
       domain: plugins
-      description: Plugin enablement state and delegated casc_register_providers config blocks.
+
+    external_links:
+      domain: external_links
+      description: Declarative external navigation links keyed by contentFile.
 state:
   settings:
     casc_schema_version:

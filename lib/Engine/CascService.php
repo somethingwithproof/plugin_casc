@@ -26,6 +26,7 @@ use Somethingwithproof\Casc\Extension\ProviderRegistry;
 use Somethingwithproof\Casc\Model\CascDocument;
 use Somethingwithproof\Casc\Model\CrossParameterValidator;
 use Somethingwithproof\Casc\Provider\DevicesProvider;
+use Somethingwithproof\Casc\Provider\ExternalLinksProvider;
 use Somethingwithproof\Casc\Provider\PluginsProvider;
 use Somethingwithproof\Casc\Provider\PollersProvider;
 use Somethingwithproof\Casc\Provider\SettingsProvider;
@@ -69,6 +70,7 @@ final class CascService {
 			new DevicesProvider(),
 			new TreesProvider(),
 			new PluginsProvider($this->pluginRegistry),
+			new ExternalLinksProvider(),
 		]);
 
 		$this->applier = new Applier($this->planner);

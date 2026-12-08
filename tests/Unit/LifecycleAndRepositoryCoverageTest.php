@@ -365,6 +365,19 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		(new CactiStateRepository('/nonexistent/lib'))->saveSite(['name' => 'test-site']);
 	}
 
+	public function testFailedExternalLinkMutationsThrow(): void {
+		$GLOBALS['__casc_mock']['db_execute_prepared'] = static fn (): bool => false;
+		$repo = new CactiStateRepository('/nonexistent/lib');
+		foreach ([fn () => $repo->saveExternalLink([]), fn () => $repo->saveExternalLink(['id' => 1]), fn () => $repo->deleteExternalLink(1)] as $write) {
+			try {
+				$write();
+				$this->fail('External link write failure was ignored');
+			} catch (\RuntimeException $error) {
+				$this->assertSame('Cacti database write failed.', $error->getMessage());
+			}
+		}
+	}
+
 	public function testCactiStateRepositoryCrudAndTreeAndReplicationPaths(): void {
 		$sqlLog       = [];
 		$replicated   = [];
@@ -437,6 +450,10 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 
 			if (str_contains($sql, 'FROM sites')) {
 				return [['id' => 1, 'name' => 'sjc1', 'city' => 'San Jose']];
+			}
+
+			if (str_contains($sql, 'FROM external_links')) {
+				return [['id' => 3, 'sortorder' => 10, 'enabled' => 'on', 'contentfile' => 'status/overview.php', 'title' => 'Status', 'style' => 'CONSOLE', 'extendedstyle' => '', 'refresh' => 60]];
 			}
 
 			if (str_contains($sql, 'FROM poller ORDER BY')) {
@@ -537,6 +554,31 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$this->assertSame(42, $repo->saveSite(['name' => 'new-site']));
 		$this->assertSame(5, $repo->saveSite(['id' => 5, 'name' => 'upd-site']));
 		$repo->deleteSite(5);
+
+		$this->assertCount(1, $repo->getExternalLinks());
+		$this->assertSame(42, $repo->saveExternalLink([
+			'sortorder' => 10,
+			'enabled' => 'on',
+			'contentfile' => 'status/new.php',
+			'title' => 'New',
+			'style' => 'TAB',
+			'extendedstyle' => '',
+			'refresh' => null,
+		]));
+		$this->assertSame(3, $repo->saveExternalLink([
+			'id' => 3,
+			'sortorder' => 11,
+			'enabled' => '',
+			'contentfile' => 'status/overview.php',
+			'title' => 'Status',
+			'style' => 'CONSOLE',
+			'extendedstyle' => '',
+			'refresh' => 0,
+		]));
+		$repo->deleteExternalLink(3);
+		$this->assertStringContainsString('UPDATE external_links SET', implode("\n", $sqlLog));
+		$this->assertStringContainsString('INSERT INTO external_links', implode("\n", $sqlLog));
+		$this->assertStringContainsString('DELETE FROM external_links', implode("\n", $sqlLog));
 
 		$this->assertCount(1, $repo->getPollers());
 		$this->assertSame(42, $repo->savePoller(['name' => 'remote']));
