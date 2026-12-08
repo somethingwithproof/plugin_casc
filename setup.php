@@ -331,9 +331,10 @@ function casc_service(): \Somethingwithproof\Casc\Engine\CascService {
  * @param string $confirm CasC plan hash, or an empty string for a preview.
  * @param string $actor User or CLI identity for auditing.
  * @param string $source Entry point for the audit record.
+ * @param string|null $baseDir Trusted manifest directory supplied by the caller for template files.
  * @return array{succeeded: bool, planHash: string, message: string, errors: list<string>}
  */
-function casc_reconcile_document(array $document, string $confirm, string $actor, string $source): array {
+function casc_reconcile_document(array $document, string $confirm, string $actor, string $source, ?string $baseDir = null): array {
 	$error = 'CasC could not process this configuration. Check the manifest with the CasC validate command.';
 
 	if (PHP_SAPI !== 'cli' && !api_plugin_user_realm_auth('casc_admin.php')) {
@@ -341,15 +342,24 @@ function casc_reconcile_document(array $document, string $confirm, string $actor
 	} elseif (casc_boot()) {
 		try {
 			$manifest = \Somethingwithproof\Casc\Model\DocumentSchema::build(new \Somethingwithproof\Casc\Codec\ParsedTree($document));
-			$service  = casc_service();
+			$options = [];
+			if ($baseDir !== null || ($manifest->spec['templates'] ?? []) !== []) {
+				$resolved = $baseDir === null || $baseDir === '' ? false : realpath($baseDir);
+				if ($resolved === false || !is_dir($resolved)) {
+					$error = 'A trusted manifest directory is required to reconcile templates.';
+					return ['succeeded' => false, 'planHash' => '', 'message' => $error, 'errors' => [$error]];
+				}
+				$options['baseDir'] = $resolved;
+			}
+			$service = casc_service();
 
 			if ($confirm === '') {
-				$plan = $service->plan($manifest, [], $actor, false);
+				$plan = $service->plan($manifest, $options, $actor, false);
 				if (!$plan->hasErrors()) {
 					return ['succeeded' => true, 'planHash' => $plan->planHash, 'message' => 'CasC plan ready.', 'errors' => []];
 				}
 			} else {
-				$result = $service->apply($manifest, $confirm, $actor, $source);
+				$result = $service->apply($manifest, $confirm, $actor, $source, $options);
 				return [
 					'succeeded' => $result->succeeded,
 					'planHash' => $result->planHash,

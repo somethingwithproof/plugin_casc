@@ -9,8 +9,16 @@ The `spec.external_links` domain reconciles Cacti's `external_links` table.
 Each item is identified by its `contentFile` value and supports `title`,
 `style`, optional `extendedStyle`, `enabled`, `sortOrder`, and nullable
 `refresh` values. The supported styles are `TAB`, `CONSOLE`, `FRONT`, and
-`FRONTTOP`. Set `prune: [external_links]` to remove live links not present in
-the manifest.
+`FRONTTOP`. To remove live links absent from the manifest, request pruning
+when planning and applying. Use the hash from the reviewed plan.
+
+```sh
+php plugins/casc/cli/casc.php plan --file=cacti-config.yaml --prune=external_links
+php plugins/casc/cli/casc.php apply --file=cacti-config.yaml --prune=external_links --confirm="$PLAN_HASH"
+```
+
+PHP callers pass `['prune' => ['external_links']]` in the options argument
+to both `CascService::plan()` and `CascService::apply()`.
 
 `contentFile` may be a relative file under Cacti's `include/content` directory,
 or an HTTP(S) URL. Relative paths cannot be absolute, contain backslashes, or

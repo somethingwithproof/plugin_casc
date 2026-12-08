@@ -409,6 +409,7 @@ final class ExternalLinksProvider implements ResourceProvider {
 		$parts = parse_url($value);
 		if (is_array($parts) && isset($parts['scheme'])) {
 			return in_array(strtolower((string) $parts['scheme']), ['http', 'https'], true)
+				&& filter_var($value, FILTER_VALIDATE_URL) !== false
 				&& isset($parts['host'])
 				&& !isset($parts['user'])
 				&& !isset($parts['pass']);

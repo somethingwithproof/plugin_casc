@@ -92,29 +92,20 @@ final class Applier {
 					}
 				}
 
-				$durationMs = self::elapsedMs($startNs);
-				$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, 'refused', [], $errors, $durationMs);
-
-				return new ApplyResult(false, $livePlanHash, [], $errors, false, false, $auditId);
+				return $this->auditedResult($repo, $actor, $source, $livePlanHash, 'refused', [], $errors, self::elapsedMs($startNs));
 			}
 
 			if (!hash_equals($livePlanHash, $confirm)) {
 				$repo->rollback();
 				$inTransaction = false;
 				$error      = sprintf('Plan hash mismatch (expected %s, live %s); controller state drifted since planning. Re-run plan.', $confirm, $livePlanHash);
-				$durationMs = self::elapsedMs($startNs);
-				$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, 'drifted', [], [$error], $durationMs);
-
-				return new ApplyResult(false, $livePlanHash, [], [$error], false, false, $auditId);
+				return $this->auditedResult($repo, $actor, $source, $livePlanHash, 'drifted', [], [$error], self::elapsedMs($startNs));
 			}
 
 			if (!$livePlan->hasChanges()) {
 				$repo->commit();
 				$inTransaction = false;
-				$durationMs = self::elapsedMs($startNs);
-				$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, 'noop', [], [], $durationMs);
-
-				return new ApplyResult(true, $livePlanHash, [], [], false, false, $auditId);
+				return $this->auditedResult($repo, $actor, $source, $livePlanHash, 'noop', [], [], self::elapsedMs($startNs));
 			}
 
 			/** @var array<string, list<PlanAction>> $actionsByDomain */
@@ -168,10 +159,7 @@ final class Applier {
 					$error .= ' Unable to confirm rollback. Check the controller state before retrying.';
 				}
 			}
-			$durationMs = self::elapsedMs($startNs);
-			$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash !== '' ? $livePlanHash : $confirm, 'failed', [], [$error], $durationMs);
-
-			return new ApplyResult(false, $livePlanHash !== '' ? $livePlanHash : $confirm, [], [$error], false, false, $auditId);
+			return $this->auditedResult($repo, $actor, $source, $livePlanHash !== '' ? $livePlanHash : $confirm, 'failed', [], [$error], self::elapsedMs($startNs));
 		}
 
 		$errors = [];
@@ -195,10 +183,44 @@ final class Applier {
 			}
 		}
 
-		$durationMs = self::elapsedMs($startNs);
-		$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, $errors === [] ? 'succeeded' : 'failed', $applied, $errors, $durationMs);
+		return $this->auditedResult($repo, $actor, $source, $livePlanHash, $errors === [] ? 'succeeded' : 'failed', $applied, $errors, self::elapsedMs($startNs), $replicated, $cacheUpdated);
+	}
 
-		return new ApplyResult($errors === [], $livePlanHash, $applied, $errors, $replicated, $cacheUpdated, $auditId);
+	/**
+	 * Return the execution details even when the separate audit insert fails.
+	 *
+	 * @param StateRepository $repo Active repository.
+	 * @param string $actor Operator identity.
+	 * @param string $source Invocation channel.
+	 * @param string $planHash Live plan hash or requested hash if planning failed.
+	 * @param string $status Audit status before the insert.
+	 * @param list<PlanAction> $applied Committed actions.
+	 * @param list<string> $errors Errors from the operation or its recovery.
+	 * @param int $durationMs Elapsed apply time.
+	 * @param bool $replicated Whether remote replication succeeded.
+	 * @param bool $cacheUpdated Whether the poller cache was updated.
+	 * @return ApplyResult Execution outcome and available audit ID.
+	 */
+	private function auditedResult(
+		StateRepository $repo,
+		string $actor,
+		string $source,
+		string $planHash,
+		string $status,
+		array $applied,
+		array $errors,
+		int $durationMs,
+		bool $replicated = false,
+		bool $cacheUpdated = false,
+	): ApplyResult {
+		try {
+			$auditId = $this->writeAudit($repo, $actor, $source, $planHash, $status, $applied, $errors, $durationMs);
+		} catch (\Throwable) {
+			$auditId = 0;
+			$errors[] = ($applied !== [] ? 'Configuration committed. ' : '') . 'Could not record the apply audit.';
+		}
+
+		return new ApplyResult($errors === [], $planHash, $applied, $errors, $replicated, $cacheUpdated, $auditId);
 	}
 
 	/**

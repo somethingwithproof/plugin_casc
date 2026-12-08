@@ -34,7 +34,7 @@ final class ApplyResult {
 	 * @param list<string> $errors Refusal, drift, or rollback error messages.
 	 * @param bool $replicationTriggered Whether remote poller replication was triggered.
 	 * @param bool $pollerCacheUpdated Whether the Cacti poller cache was rebuilt.
-	 * @param int $auditId Inserted plugin_casc_audit row ID.
+	 * @param int $auditId Inserted plugin_casc_audit row ID, or zero when unavailable.
 	 */
 	public function __construct(
 		public readonly bool $succeeded,

@@ -577,6 +577,7 @@ final class InMemoryStateRepository implements StateRepository {
 	 * @return int Inserted audit ID.
 	 */
 	public function recordAudit(array $entry): int {
+		$this->maybeFail('recordAudit');
 		$id          = $this->nextAuditId++;
 		$entry['id'] = $id;
 		array_unshift($this->audits, $entry);

@@ -165,6 +165,31 @@ YAML;
 		$this->assertFalse($service->plan($doc)->hasChanges());
 	}
 
+	public function testFailedAuditPreservesCommittedAndDriftedOutcomes(): void {
+		$repo = new InMemoryStateRepository();
+		$service = new CascService($repo, new SecretResolver());
+		$doc = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  sites:\n    - name: audit-test\n");
+		$plan = $service->plan($doc);
+		$repo->failOnOperation = 'recordAudit';
+		$refused = $service->apply($doc, str_repeat('0', 64));
+		$this->assertStringContainsString('Plan hash mismatch', $refused->errors[0]);
+		$this->assertStringContainsString('audit', $refused->errors[1]);
+		$this->assertSame(0, $refused->auditId);
+		$this->assertSame([], $refused->applied);
+
+		$result = $service->apply($doc, $plan->planHash);
+		$this->assertFalse($result->succeeded);
+		$this->assertSame(0, $result->auditId);
+		$this->assertCount(1, $result->applied);
+		$this->assertTrue($result->replicationTriggered);
+		$this->assertSame(['Configuration committed. Could not record the apply audit.'], $result->errors);
+		$after = $service->plan($doc);
+		$this->assertFalse($after->hasChanges());
+		$noop = $service->apply($doc, $after->planHash);
+		$this->assertFalse($noop->succeeded);
+		$this->assertSame(['Could not record the apply audit.'], $noop->errors);
+	}
+
 	public function testApplyAbortsWhenLiveStateDriftsAfterPlan(): void {
 		$repo    = new InMemoryStateRepository();
 		$service = new CascService($repo, new SecretResolver());
@@ -329,6 +354,8 @@ YAML;
 		$secrets = new SecretResolver();
 		$link = ['contentFile' => '123', 'title' => str_repeat('x', 20), 'style' => 'CONSOLE'];
 		$this->assertSame([], $provider->validate([$link + ['sortOrder' => 0]], $secrets));
+		$this->assertNotEmpty($provider->validate([array_merge($link, ['contentFile' => 'https://example.test/a b'])], $secrets));
+		$this->assertSame([], $provider->validate([array_merge($link, ['contentFile' => 'https://example.test/a%20b'])], $secrets));
 		$this->assertNotEmpty($provider->validate([array_merge($link, ['title' => ' ' . $link['title']])], $secrets));
 		$this->assertNotEmpty($provider->validate([$link + ['sortOrder' => null]], $secrets));
 		$numericRepo = new InMemoryStateRepository();

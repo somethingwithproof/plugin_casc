@@ -85,20 +85,30 @@ final class CactiStateRepository implements StateRepository {
 			include_once($this->libraryPath . '/poller.php');
 		}
 
-		if (!function_exists('replicate_out')) {
-			return;
-		}
-
-		$remotePollers = db_fetch_assoc_prepared('SELECT id FROM poller WHERE id > 1 AND disabled = ""', [], true, $this->connection);
-
+		$remotePollers = db_fetch_assoc_prepared('SELECT id, dbhost FROM poller WHERE id > 1 AND disabled = ""', [], true, $this->connection);
 		if (!is_array($remotePollers)) {
-			return;
+			throw new \RuntimeException('Could not read remote pollers for replication.');
 		}
 
+		$failed = [];
 		foreach ($remotePollers as $row) {
-			if (is_array($row) && is_numeric($row['id'] ?? null)) {
-				replicate_out((int) $row['id'], $class);
+			if (!is_array($row) || !is_numeric($row['id'] ?? null) || in_array($row['dbhost'] ?? null, ['localhost', '127.0.0.1'], true)) {
+				continue;
 			}
+
+			$id = (int) $row['id'];
+			try {
+				if (function_exists('replicate_out') && replicate_out($id, $class) !== false) {
+					continue;
+				}
+			} catch (\Throwable) {
+				// Keep synchronizing the remaining enabled collectors.
+			}
+			$failed[] = $id;
+		}
+
+		if ($failed !== []) {
+			throw new \RuntimeException('Replication failed for pollers ' . implode(', ', $failed) . '.');
 		}
 	}
 
@@ -327,6 +337,8 @@ final class CactiStateRepository implements StateRepository {
 	 */
 	public function deleteExternalLink(int $id): void {
 		$this->executeWrite('DELETE FROM external_links WHERE id = ?', [$id]);
+		$this->executeWrite('DELETE FROM user_auth_realm WHERE realm_id = ?', [$id + 10000]);
+		$this->executeWrite('DELETE FROM user_auth_group_realm WHERE realm_id = ?', [$id + 10000]);
 	}
 
 	/**
@@ -924,7 +936,8 @@ final class CactiStateRepository implements StateRepository {
 	 * @param list<mixed> $params Bound SQL arguments.
 	 */
 	private function executeWrite(string $sql, array $params): void {
-		if (!db_execute_prepared($sql, $params, true, $this->connection)) {
+		// A deadlock may roll back the whole transaction. Surface it instead of replaying a single write.
+		if (!db_execute_prepared($sql, $params, false, $this->connection)) {
 			throw new \RuntimeException('Cacti database write failed.');
 		}
 	}
