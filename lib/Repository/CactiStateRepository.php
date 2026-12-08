@@ -299,23 +299,19 @@ final class CactiStateRepository implements StateRepository {
 		];
 
 		if ($id > 0) {
-			db_execute_prepared(
+			$this->executeWrite(
 				'UPDATE external_links SET sortorder = ?, enabled = ?, contentfile = ?, title = ?, style = ?, '
 				. 'extendedstyle = ?, refresh = ? WHERE id = ?',
-				array_merge($params, [$id]),
-				true,
-				$this->connection
+				array_merge($params, [$id])
 			);
 
 			return $id;
 		}
 
-		db_execute_prepared(
+		$this->executeWrite(
 			'INSERT INTO external_links (sortorder, enabled, contentfile, title, style, extendedstyle, refresh) '
 				. 'VALUES (?, ?, ?, ?, ?, ?, ?)',
-			$params,
-			true,
-			$this->connection
+			$params
 		);
 
 		return (int) db_fetch_insert_id($this->connection);
@@ -328,7 +324,7 @@ final class CactiStateRepository implements StateRepository {
 	 * @return void
 	 */
 	public function deleteExternalLink(int $id): void {
-		db_execute_prepared('DELETE FROM external_links WHERE id = ?', [$id], true, $this->connection);
+		$this->executeWrite('DELETE FROM external_links WHERE id = ?', [$id]);
 	}
 
 	/**
@@ -927,6 +923,18 @@ final class CactiStateRepository implements StateRepository {
 			'manifest_sha256' => $this->str($row, 'manifest_sha256'),
 			'action_count'    => $this->int($row, 'action_count', 0),
 		];
+	}
+
+	/**
+	 * Execute a state change or interrupt the apply transaction on failure.
+	 *
+	 * @param string $sql Prepared SQL write.
+	 * @param list<mixed> $params Bound SQL arguments.
+	 */
+	private function executeWrite(string $sql, array $params): void {
+		if (!db_execute_prepared($sql, $params, true, $this->connection)) {
+			throw new \RuntimeException('Cacti database write failed.');
+		}
 	}
 
 	/**

@@ -142,14 +142,14 @@ final class ExternalLinksProvider implements ResourceProvider {
 			}
 
 			$contentFile = is_string($entry['contentFile'] ?? null) ? trim($entry['contentFile']) : '';
-			$title       = is_string($entry['title'] ?? null) ? trim($entry['title']) : '';
+			$title       = is_string($entry['title'] ?? null) ? $entry['title'] : '';
 			$style       = is_string($entry['style'] ?? null) ? $entry['style'] : '';
 
 			if ($contentFile === '' || strlen($contentFile) > 255 || !self::safeContentFile($contentFile)) {
 				$errors[] = $prefix . '.contentFile must be a relative include/content path or an HTTP(S) URL without credentials';
 			}
 
-			if ($title === '' || strlen($title) > 20) {
+			if (trim($title) === '' || strlen($title) > 20) {
 				$errors[] = $prefix . '.title must contain 1 to 20 bytes';
 			}
 
@@ -174,7 +174,7 @@ final class ExternalLinksProvider implements ResourceProvider {
 				$errors[] = $prefix . '.enabled must be a boolean';
 			}
 
-			if (isset($entry['sortOrder'])
+			if (array_key_exists('sortOrder', $entry)
 				&& (!is_int($entry['sortOrder']) || $entry['sortOrder'] < 0 || $entry['sortOrder'] > 2147483647)) {
 				$errors[] = $prefix . '.sortOrder must be an integer between 0 and 2147483647';
 			}
@@ -272,7 +272,7 @@ final class ExternalLinksProvider implements ResourceProvider {
 			foreach ($live as $key => $row) {
 				if (!isset($desiredKeys[$key])) {
 					$actions[] = new PlanAction(
-						$this->domain(), PlanAction::DELETE, $key,
+						$this->domain(), PlanAction::DELETE, (string) $key,
 						sprintf('Prune unmanaged external link "%s"', self::str($row['contentfile'] ?? ''))
 					);
 				}
@@ -382,7 +382,7 @@ final class ExternalLinksProvider implements ResourceProvider {
 		$out = [
 			'id'           => is_numeric($existing['id'] ?? null) ? (int) $existing['id'] : 0,
 			'contentfile'  => $key,
-			'enabled'      => (($entry['enabled'] ?? (($existing['enabled'] ?? '') === 'on')) ? 'on' : ''),
+			'enabled'      => (($entry['enabled'] ?? ($existing === [] || ($existing['enabled'] ?? '') === 'on')) ? 'on' : ''),
 			'sortorder'    => $entry['sortOrder']
 				?? (is_numeric($existing['sortorder'] ?? null) ? (int) $existing['sortorder'] : 0),
 			'refresh'      => array_key_exists('refresh', $entry) ? $entry['refresh'] : ($existing['refresh'] ?? null),

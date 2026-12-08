@@ -283,7 +283,6 @@ spec:
     - contentFile: status/overview.php
       title: Status
       style: CONSOLE
-      enabled: true
       sortOrder: 3
       refresh: 60
     - contentFile: https://example.test/metrics
@@ -311,6 +310,19 @@ YAML;
 		$this->assertTrue($service->plan($unsafe)->hasErrors());
 		$unexpected = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: status/other.php\n      title: Unexpected\n      style: CONSOLE\n      arbitrary: value\n");
 		$this->assertTrue($service->plan($unexpected)->hasErrors());
+		$provider = new \Somethingwithproof\Casc\Provider\ExternalLinksProvider();
+		$secrets = new SecretResolver();
+		$link = ['contentFile' => '123', 'title' => str_repeat('x', 20), 'style' => 'CONSOLE'];
+		$this->assertSame([], $provider->validate([$link + ['sortOrder' => 0]], $secrets));
+		$this->assertNotEmpty($provider->validate([array_merge($link, ['title' => ' ' . $link['title']])], $secrets));
+		$this->assertNotEmpty($provider->validate([$link + ['sortOrder' => null]], $secrets));
+		$numericRepo = new InMemoryStateRepository();
+		$numericRepo->saveExternalLink(['id' => 1, 'contentfile' => '123', 'enabled' => null]);
+		$provider->apply($numericRepo, [$link], $secrets);
+		$this->assertSame('', $numericRepo->externalLinks[1]['enabled']);
+		$actions = $provider->plan($numericRepo, [], $secrets, ['prune' => ['external_links']]);
+		$this->assertSame(PlanAction::DELETE, $actions[0]->operation);
+		$this->assertSame('123', $actions[0]->naturalKey);
 		$outOfRange = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: status/other.php\n      title: Too long refresh\n      style: CONSOLE\n      refresh: 4294967296\n");
 		$this->assertTrue($service->plan($outOfRange)->hasErrors());
 

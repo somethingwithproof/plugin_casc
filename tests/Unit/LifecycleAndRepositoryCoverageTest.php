@@ -357,6 +357,19 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$this->assertSame([], casc_fetch_extension_hooks('casc_register_providers'));
 	}
 
+	public function testFailedExternalLinkMutationsThrow(): void {
+		$GLOBALS['__casc_mock']['db_execute_prepared'] = static fn (): bool => false;
+		$repo = new CactiStateRepository('/nonexistent/lib');
+		foreach ([fn () => $repo->saveExternalLink([]), fn () => $repo->saveExternalLink(['id' => 1]), fn () => $repo->deleteExternalLink(1)] as $write) {
+			try {
+				$write();
+				$this->fail('External link write failure was ignored');
+			} catch (\RuntimeException $error) {
+				$this->assertSame('Cacti database write failed.', $error->getMessage());
+			}
+		}
+	}
+
 	public function testCactiStateRepositoryCrudAndTreeAndReplicationPaths(): void {
 		$sqlLog       = [];
 		$replicated   = [];
