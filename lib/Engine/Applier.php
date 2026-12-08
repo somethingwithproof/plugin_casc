@@ -74,14 +74,16 @@ final class Applier {
 		$needsPollerCache = false;
 		$livePlanHash     = '';
 
-		$repo->beginTransaction();
-
+		$inTransaction = false;
 		try {
+			$repo->beginTransaction();
+			$inTransaction = true;
 			$livePlan     = $this->planner->plan($repo, $document, $secrets, $options);
 			$livePlanHash = $livePlan->planHash;
 
 			if ($livePlan->hasErrors()) {
 				$repo->rollback();
+				$inTransaction = false;
 				$errors = [];
 
 				foreach ($livePlan->actions as $action) {
@@ -98,6 +100,7 @@ final class Applier {
 
 			if (!hash_equals($livePlanHash, $confirm)) {
 				$repo->rollback();
+				$inTransaction = false;
 				$error      = sprintf('Plan hash mismatch (expected %s, live %s); controller state drifted since planning. Re-run plan.', $confirm, $livePlanHash);
 				$durationMs = self::elapsedMs($startNs);
 				$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, 'drifted', [], [$error], $durationMs);
@@ -107,6 +110,7 @@ final class Applier {
 
 			if (!$livePlan->hasChanges()) {
 				$repo->commit();
+				$inTransaction = false;
 				$durationMs = self::elapsedMs($startNs);
 				$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, 'noop', [], [], $durationMs);
 
@@ -156,26 +160,45 @@ final class Applier {
 
 			$repo->commit();
 		} catch (\Throwable $e) {
-			$repo->rollback();
-			$error      = 'Apply aborted and rolled back: ' . $e->getMessage();
+			$error = 'Apply failed: ' . $e->getMessage();
+			if ($inTransaction) {
+				try {
+					$repo->rollback();
+				} catch (\Throwable) {
+					$error .= ' Unable to confirm rollback. Check the controller state before retrying.';
+				}
+			}
 			$durationMs = self::elapsedMs($startNs);
 			$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash !== '' ? $livePlanHash : $confirm, 'failed', [], [$error], $durationMs);
 
 			return new ApplyResult(false, $livePlanHash !== '' ? $livePlanHash : $confirm, [], [$error], false, false, $auditId);
 		}
 
+		$errors = [];
+		$replicated = false;
+		$cacheUpdated = false;
 		if ($needsReplication) {
-			$repo->triggerReplication('all');
+			try {
+				$repo->triggerReplication('all');
+				$replicated = true;
+			} catch (\Throwable) {
+				$errors[] = 'Configuration committed. Remote poller synchronization failed.';
+			}
 		}
 
 		if ($needsPollerCache) {
-			$repo->triggerPollerCacheUpdate(null);
+			try {
+				$repo->triggerPollerCacheUpdate(null);
+				$cacheUpdated = true;
+			} catch (\Throwable) {
+				$errors[] = 'Configuration committed. Poller cache update failed.';
+			}
 		}
 
 		$durationMs = self::elapsedMs($startNs);
-		$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, 'succeeded', $applied, [], $durationMs);
+		$auditId    = $this->writeAudit($repo, $actor, $source, $livePlanHash, $errors === [] ? 'succeeded' : 'failed', $applied, $errors, $durationMs);
 
-		return new ApplyResult(true, $livePlanHash, $applied, [], $needsReplication, $needsPollerCache, $auditId);
+		return new ApplyResult($errors === [], $livePlanHash, $applied, $errors, $replicated, $cacheUpdated, $auditId);
 	}
 
 	/**

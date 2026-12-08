@@ -100,7 +100,7 @@ YAML;
 		$metrics = $collector->collect();
 		$this->assertSame(0, $metrics['providers_registered']);
 		$this->assertSame(0, $metrics['drift_items']);
-		$this->assertGreaterThanOrEqual(3, (int) $metrics['last_plan_actions']);
+		$this->assertSame(count($plan->actions), (int) $metrics['last_plan_actions']);
 		$this->assertIsInt($metrics['last_apply_ms']);
 		$this->assertGreaterThanOrEqual(0, $metrics['last_apply_ms']);
 		$this->assertSame(0, $metrics['validation_errors']);

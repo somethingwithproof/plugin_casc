@@ -150,6 +150,21 @@ YAML;
 		$this->assertFalse($service->plan(CascCodec::parse(CascCodec::XML, $exportedXml))->hasChanges());
 	}
 
+	public function testFailedReplicationReportsCommittedChangesAndRecordsFailedAudit(): void {
+		$repo = new InMemoryStateRepository();
+		$service = new CascService($repo, new SecretResolver());
+		$doc = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  sites:\n    - name: test-site\n      city: Toronto\n");
+		$plan = $service->plan($doc);
+		$repo->failOnOperation = 'triggerReplication';
+		$result = $service->apply($doc, $plan->planHash, 'operator', 'cli');
+		$this->assertFalse($result->succeeded);
+		$this->assertFalse($result->replicationTriggered);
+		$this->assertNotEmpty($result->applied);
+		$this->assertStringContainsString('Configuration committed', $result->errors[0]);
+		$this->assertSame('failed', $repo->audits[0]['status']);
+		$this->assertFalse($service->plan($doc)->hasChanges());
+	}
+
 	public function testApplyAbortsWhenLiveStateDriftsAfterPlan(): void {
 		$repo    = new InMemoryStateRepository();
 		$service = new CascService($repo, new SecretResolver());

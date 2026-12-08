@@ -38,7 +38,7 @@ use Somethingwithproof\Casc\Secret\SecretResolver;
 
 /**
  * High-level CasC orchestration facade shared by CLI, Web UI, MCP, Doctor, and
- * optional plugin_yaml/plugin_api schema consumers.
+ * optional plugin_yaml/plugin_rest schema consumers.
  */
 final class CascService {
 	public const JSON_SCHEMA_DRAFT = 'https://json-schema.org/draft/2020-12/schema';

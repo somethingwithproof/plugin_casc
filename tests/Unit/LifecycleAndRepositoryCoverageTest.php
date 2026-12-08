@@ -357,6 +357,14 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$this->assertSame([], casc_fetch_extension_hooks('casc_register_providers'));
 	}
 
+	public function testFailedSiteInsertDoesNotReturnAStaleId(): void {
+		$GLOBALS['__casc_mock']['db_execute_prepared'] = static fn (): bool => false;
+		$this->expectException(\RuntimeException::class);
+		$this->expectExceptionMessage('Cacti database write failed.');
+
+		(new CactiStateRepository('/nonexistent/lib'))->saveSite(['name' => 'test-site']);
+	}
+
 	public function testFailedExternalLinkMutationsThrow(): void {
 		$GLOBALS['__casc_mock']['db_execute_prepared'] = static fn (): bool => false;
 		$repo = new CactiStateRepository('/nonexistent/lib');
