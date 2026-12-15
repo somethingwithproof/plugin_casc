@@ -146,26 +146,8 @@ final class YamlWriter {
 			return $value ? 'true' : 'false';
 		}
 
-		if (is_int($value)) {
-			return (string) $value;
-		}
-
-		if (is_float($value)) {
-			if (!is_finite($value)) {
-				throw new CodecException('Non-finite floats (INF, NAN) cannot be written');
-			}
-
-			$formatted = json_encode($value, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
-
-			if (preg_match('/^-?(0|[1-9][0-9]{0,14})\.[0-9]{1,12}$/D', $formatted) !== 1) {
-				$formatted = rtrim(sprintf('%.10F', $value), '0');
-
-				if (str_ends_with($formatted, '.')) {
-					$formatted .= '0';
-				}
-			}
-
-			return $formatted;
+		if (is_int($value) || is_float($value)) {
+			return CanonicalNumber::format($value);
 		}
 
 		if (!is_string($value)) {

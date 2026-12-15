@@ -222,18 +222,9 @@ final class XmlCodec {
 			return;
 		}
 
-		if (is_int($value)) {
-			$lines[] = $pad . '<' . $tag . $extraAttrs . ' type="int">' . $value . '</' . $tag . '>';
-
-			return;
-		}
-
-		if (is_float($value)) {
-			if (!is_finite($value)) {
-				throw new CodecException('Non-finite floats cannot be written to XML');
-			}
-
-			$lines[] = $pad . '<' . $tag . $extraAttrs . ' type="float">' . json_encode($value, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR) . '</' . $tag . '>';
+		if (is_int($value) || is_float($value)) {
+			$type    = is_int($value) ? 'int' : 'float';
+			$lines[] = $pad . '<' . $tag . $extraAttrs . ' type="' . $type . '">' . CanonicalNumber::format($value) . '</' . $tag . '>';
 
 			return;
 		}
@@ -545,7 +536,7 @@ final class XmlCodec {
 	private function decodeInt(\DOMElement $element): int {
 		$text = $this->decodeLeafText($element);
 
-		if (preg_match('/^(0|-?[1-9][0-9]{0,17})$/D', $text) !== 1) {
+		if (preg_match(CanonicalNumber::INTEGER_PATTERN, $text) !== 1) {
 			throw new CodecException(sprintf('Invalid integer value "%s"', $text), $element->getLineNo());
 		}
 
@@ -561,7 +552,7 @@ final class XmlCodec {
 	private function decodeFloat(\DOMElement $element): float {
 		$text = $this->decodeLeafText($element);
 
-		if (preg_match('/^-?(0|[1-9][0-9]{0,14})\.[0-9]{1,12}$/D', $text) !== 1) {
+		if (preg_match(CanonicalNumber::FLOAT_PATTERN, $text) !== 1) {
 			throw new CodecException(sprintf('Invalid float value "%s"', $text), $element->getLineNo());
 		}
 
