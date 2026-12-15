@@ -21,8 +21,10 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Somethingwithproof\Casc\Codec\CascCodec;
+use Somethingwithproof\Casc\Codec\CodecException;
 use Somethingwithproof\Casc\Codec\XmlCodec;
 use Somethingwithproof\Casc\Codec\YamlReader;
 use Somethingwithproof\Casc\Codec\YamlWriter;
@@ -195,6 +197,40 @@ YAML;
 		$xml       = CascCodec::write(CascCodec::XML, $doc);
 		$reparsed  = CascCodec::parse(CascCodec::XML, $xml);
 		$this->assertSame($doc->toCanonicalArray(), $reparsed->toCanonicalArray());
+	}
+
+	public function testSmallDecimalsRoundTripThroughBothManifestFormats(): void {
+		$spec = ['thresholds' => [1e-12, -1.5e-10, 0.0, 1.0, 0.123456789012, 999999999999999.0, 12, -12]];
+		$yaml = YamlWriter::write(['spec' => $spec]);
+		$xml  = XmlCodec::write(['spec' => $spec]);
+
+		$this->assertSame($spec, YamlReader::parse($yaml)->data['spec']);
+		$this->assertSame($spec, XmlCodec::parse($xml)->data['spec']);
+	}
+
+	public static function unsupportedNumbers(): iterable {
+		foreach (['yaml', 'xml'] as $format) {
+			yield "$format below resolution" => [$format, 1e-13];
+			yield "$format excess precision" => [$format, 1.23456789012345];
+			yield "$format excess magnitude" => [$format, 1e15];
+			yield "$format non-finite" => [$format, INF];
+
+			if (PHP_INT_SIZE >= 8) {
+				yield "$format long integer" => [$format, PHP_INT_MAX];
+			}
+		}
+	}
+
+	#[DataProvider('unsupportedNumbers')]
+	public function testRejectsNumbersThatCannotRoundTrip(string $format, int|float $number): void {
+		$data = ['spec' => ['threshold' => $number]];
+		$this->expectException(CodecException::class);
+
+		if ($format === 'yaml') {
+			YamlWriter::write($data);
+		} else {
+			XmlCodec::write($data);
+		}
 	}
 
 	public function testXmlEnvelopeHasCanonicalRootAttributes(): void {

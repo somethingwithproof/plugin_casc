@@ -113,6 +113,10 @@ reference:
     path_rrdtool: /usr/bin/rrdtool
 ```
 
+## Numeric values in manifests
+
+Both block YAML and XML accept integers of up to 18 digits. Decimal values allow up to 15 digits before the decimal point and 12 after it. For example, an export of `1e-12` writes `0.000000000001`. If the reader would recover a different numeric value or type, the writer raises a `CodecException`. Use a quoted string for an identifier if the field accepts text.
+
 ## Security Boundaries
 
 - **XML parsing**: Rejects `<!DOCTYPE` and `<!ENTITY` before libxml sees the document, loads with `LIBXML_NONET | LIBXML_NOBLANKS`, verifies `$dom->doctype === null`, and enforces 8 MiB and depth-16 limits.

@@ -133,11 +133,11 @@ final class YamlScalar {
 		// Only scalars beginning with a digit, sign, or dot can match numeric,
 		// float, octal/hex/bin, sexagesimal, ISO date, or .inf/.nan patterns.
 		if (($c0 >= '0' && $c0 <= '9') || $c0 === '-' || $c0 === '+' || $c0 === '.') {
-			if (preg_match('/^(0|-?[1-9][0-9]{0,17})$/D', $text) === 1) {
+			if (preg_match(CanonicalNumber::INTEGER_PATTERN, $text) === 1) {
 				return [self::INT, (int) $text];
 			}
 
-			if (preg_match('/^-?(0|[1-9][0-9]{0,14})\.[0-9]{1,12}$/D', $text) === 1) {
+			if (preg_match(CanonicalNumber::FLOAT_PATTERN, $text) === 1) {
 				return [self::FLOAT, (float) $text];
 			}
 
