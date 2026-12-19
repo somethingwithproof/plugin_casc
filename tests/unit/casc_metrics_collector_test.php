@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Unit;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\Casc\Codec\CascCodec;
 use Somethingwithproof\Casc\Engine\CascService;
 use Somethingwithproof\Casc\Extension\PluginProviderDescriptor;
@@ -31,18 +30,15 @@ use Somethingwithproof\Casc\Repository\InMemoryStateRepository;
 use Somethingwithproof\Casc\Secret\SecretResolver;
 use Somethingwithproof\Casc\Settings;
 
-final class CascMetricsCollectorTest extends TestCase {
-	private string $tempDir = '';
-
-	protected function setUp(): void {
+beforeEach(function () {
 		$this->tempDir             = sys_get_temp_dir() . '/casc_metrics_test_' . bin2hex(random_bytes(6));
 		$GLOBALS['__casc_log']     = [];
 		$GLOBALS['__casc_mock']    = [];
 		$GLOBALS['__casc_options'] = [];
 		mkdir($this->tempDir, 0700, true);
-	}
+	});
 
-	protected function tearDown(): void {
+afterEach(function () {
 		$GLOBALS['__casc_mock']    = [];
 		$GLOBALS['__casc_options'] = [];
 
@@ -52,9 +48,9 @@ final class CascMetricsCollectorTest extends TestCase {
 			}
 			@rmdir($this->tempDir);
 		}
-	}
+	});
 
-	public function testCollectEmitsExpectedMetricsWithZeroSecrets(): void {
+it('collect emits expected metrics with zero secrets', function () {
 		$repo     = new InMemoryStateRepository();
 		$registry = new ProviderRegistry();
 		$registry->register(new PluginProviderDescriptor(
@@ -91,34 +87,31 @@ YAML);
 
 		// Before apply: 1 provider, 2 drift items, 2 last plan actions, 0 apply ms, 0 errors, 2 secret dirs.
 		$before = $collector->collect();
-		$this->assertSame(1, $before['providers_registered']);
-		$this->assertSame(2, $before['drift_items']);
-		$this->assertSame(2, $before['last_plan_actions']);
-		$this->assertSame(0, $before['last_apply_ms']);
-		$this->assertSame(0, $before['validation_errors']);
-		$this->assertSame(2, $before['secret_dirs_configured']);
+		expect($before['providers_registered'])->toBe(1);
+		expect($before['drift_items'])->toBe(2);
+		expect($before['last_plan_actions'])->toBe(2);
+		expect($before['last_apply_ms'])->toBe(0);
+		expect($before['validation_errors'])->toBe(0);
+		expect($before['secret_dirs_configured'])->toBe(2);
 
 		$lineBefore = $collector->collectFormatted();
-		$this->assertSame(
-			'providers_registered:1 drift_items:2 last_plan_actions:2 last_apply_ms:0 validation_errors:0 secret_dirs_configured:2',
-			$lineBefore
-		);
-		$this->assertStringNotContainsString('/run/cacti-secrets', $lineBefore);
-		$this->assertStringNotContainsString($baseline, $lineBefore);
+		expect($lineBefore)->toBe('providers_registered:1 drift_items:2 last_plan_actions:2 last_apply_ms:0 validation_errors:0 secret_dirs_configured:2');
+		expect($lineBefore)->not->toContain('/run/cacti-secrets');
+		expect($lineBefore)->not->toContain($baseline);
 
 		// Apply plan: drift drops to 0 and last_apply_ms is recorded in audit summary_json.
 		$apply = $service->apply($doc, $plan->planHash, 'admin', 'cli');
-		$this->assertTrue($apply->succeeded);
+		expect($apply->succeeded)->toBeTrue();
 
 		$after = $collector->collect();
-		$this->assertSame(0, $after['drift_items']);
-		$this->assertIsInt($after['last_apply_ms']);
-		$this->assertGreaterThanOrEqual(0, $after['last_apply_ms']);
-		$this->assertSame('1', $collector->collectFormatted('providers_registered'));
-		$this->assertSame('U', $collector->collectFormatted('unknown_metric'));
-	}
+		expect($after['drift_items'])->toBe(0);
+		expect($after['last_apply_ms'])->toBeInt();
+		expect($after['last_apply_ms'])->toBeGreaterThanOrEqual(0);
+		expect($collector->collectFormatted('providers_registered'))->toBe('1');
+		expect($collector->collectFormatted('unknown_metric'))->toBe('U');
+	});
 
-	public function testCollectHandlesMissingBaselineParseErrorsValidationErrorsAndExceptions(): void {
+it('collect handles missing baseline parse errors validation errors and exceptions', function () {
 		$repo    = new InMemoryStateRepository();
 		$service = new CascService($repo, new SecretResolver());
 
@@ -127,10 +120,7 @@ YAML);
 			static fn (): CascService => $service,
 			static fn (): Settings => new Settings([], '', false)
 		);
-		$this->assertSame(
-			'providers_registered:0 drift_items:0 last_plan_actions:0 last_apply_ms:0 validation_errors:0 secret_dirs_configured:0',
-			$emptyCollector->collectFormatted()
-		);
+		expect($emptyCollector->collectFormatted())->toBe('providers_registered:0 drift_items:0 last_plan_actions:0 last_apply_ms:0 validation_errors:0 secret_dirs_configured:0');
 
 		// Missing baseline file -> drift_items:U validation_errors:U while unaffected metrics remain numeric.
 		$missingPath      = $this->tempDir . '/missing.yaml';
@@ -139,10 +129,10 @@ YAML);
 			static fn (): Settings => new Settings(['/run/secrets'], $missingPath, false)
 		);
 		$missing = $missingCollector->collect();
-		$this->assertSame('U', $missing['drift_items']);
-		$this->assertSame('U', $missing['validation_errors']);
-		$this->assertSame(1, $missing['secret_dirs_configured']);
-		$this->assertSame(0, $missing['providers_registered']);
+		expect($missing['drift_items'])->toBe('U');
+		expect($missing['validation_errors'])->toBe('U');
+		expect($missing['secret_dirs_configured'])->toBe(1);
+		expect($missing['providers_registered'])->toBe(0);
 
 		// Corrupt baseline syntax -> drift_items:U, validation_errors >= 1.
 		$badSyntax = $this->tempDir . '/corrupt.yaml';
@@ -152,8 +142,8 @@ YAML);
 			static fn (): Settings => new Settings([], $badSyntax, false)
 		);
 		$corrupt = $corruptCollector->collect();
-		$this->assertSame('U', $corrupt['drift_items']);
-		$this->assertGreaterThanOrEqual(1, (int) $corrupt['validation_errors']);
+		expect($corrupt['drift_items'])->toBe('U');
+		expect((int) $corrupt['validation_errors'])->toBeGreaterThanOrEqual(1);
 
 		// Cross-parameter validation error -> drift_items:U, validation_errors >= 1.
 		$invalidBaseline = $this->tempDir . '/invalid_snmp.yaml';
@@ -172,8 +162,8 @@ YAML);
 			static fn (): Settings => new Settings([], $invalidBaseline, false)
 		);
 		$invalid = $invalidCollector->collect();
-		$this->assertSame('U', $invalid['drift_items']);
-		$this->assertGreaterThanOrEqual(1, (int) $invalid['validation_errors']);
+		expect($invalid['drift_items'])->toBe('U');
+		expect((int) $invalid['validation_errors'])->toBeGreaterThanOrEqual(1);
 
 		// Unsupported PHP floor -> every field returns U.
 		$oldPhpCollector = new CascMetricsCollector(
@@ -181,11 +171,8 @@ YAML);
 			static fn (): Settings => new Settings([], '', false),
 			'8.1.34'
 		);
-		$this->assertSame(
-			'providers_registered:U drift_items:U last_plan_actions:U last_apply_ms:U validation_errors:U secret_dirs_configured:U',
-			$oldPhpCollector->collectFormatted()
-		);
-		$this->assertSame('U', $oldPhpCollector->collectFormatted('providers_registered'));
+		expect($oldPhpCollector->collectFormatted())->toBe('providers_registered:U drift_items:U last_plan_actions:U last_apply_ms:U validation_errors:U secret_dirs_configured:U');
+		expect($oldPhpCollector->collectFormatted('providers_registered'))->toBe('U');
 
 		// Exception during collection -> every field returns U and no secret leaks.
 		$failingCollector = new CascMetricsCollector(
@@ -195,13 +182,10 @@ YAML);
 			static fn (): Settings => new Settings([], '', false)
 		);
 		$failingLine = $failingCollector->collectFormatted();
-		$this->assertSame(
-			'providers_registered:U drift_items:U last_plan_actions:U last_apply_ms:U validation_errors:U secret_dirs_configured:U',
-			$failingLine
-		);
-		$this->assertStringNotContainsString('topsecret', $failingLine);
-		$this->assertNotEmpty($GLOBALS['__casc_log']);
-		$this->assertStringNotContainsString('topsecret', $GLOBALS['__casc_log'][0]['message']);
+		expect($failingLine)->toBe('providers_registered:U drift_items:U last_plan_actions:U last_apply_ms:U validation_errors:U secret_dirs_configured:U');
+		expect($failingLine)->not->toContain('topsecret');
+		expect($GLOBALS['__casc_log'])->not->toBeEmpty();
+		expect($GLOBALS['__casc_log'][0]['message'])->not->toContain('topsecret');
 
 		// Format sanitizes negative or non-integer values to U.
 		$sanitized = CascMetricsCollector::format([
@@ -212,13 +196,10 @@ YAML);
 			'validation_errors'      => 0,
 			'secret_dirs_configured' => 1,
 		]);
-		$this->assertSame(
-			'providers_registered:U drift_items:U last_plan_actions:4 last_apply_ms:12 validation_errors:0 secret_dirs_configured:1',
-			$sanitized
-		);
-	}
+		expect($sanitized)->toBe('providers_registered:U drift_items:U last_plan_actions:4 last_apply_ms:12 validation_errors:0 secret_dirs_configured:1');
+	});
 
-	public function testScriptServerEntryPointEmitsValidCactiTelemetryLine(): void {
+it('script server entry point emits valid cacti telemetry line', function () {
 		$GLOBALS['__casc_options']['casc_secret_dirs']   = '/run/secrets:/etc/cacti/secrets';
 		$GLOBALS['__casc_options']['casc_baseline_file'] = '';
 
@@ -226,11 +207,7 @@ YAML);
 		require_once dirname(__DIR__, 2) . '/scripts/ss_casc_stats.php';
 
 		$all = ss_casc_stats();
-		$this->assertMatchesRegularExpression(
-			'/^providers_registered:0 drift_items:0 last_plan_actions:0 last_apply_ms:0 validation_errors:0 secret_dirs_configured:2$/',
-			$all
-		);
-		$this->assertSame('2', ss_casc_stats('secret_dirs_configured'));
-		$this->assertSame('U', ss_casc_stats('nonexistent_field'));
-	}
-}
+		expect($all)->toMatch('/^providers_registered:0 drift_items:0 last_plan_actions:0 last_apply_ms:0 validation_errors:0 secret_dirs_configured:2$/');
+		expect(ss_casc_stats('secret_dirs_configured'))->toBe('2');
+		expect(ss_casc_stats('nonexistent_field'))->toBe('U');
+	});

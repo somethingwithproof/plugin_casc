@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Unit;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\Casc\Codec\CascCodec;
 use Somethingwithproof\Casc\Codec\CodecException;
 use Somethingwithproof\Casc\Engine\CascService;
@@ -30,8 +29,7 @@ use Somethingwithproof\Casc\Engine\Planner;
 use Somethingwithproof\Casc\Repository\InMemoryStateRepository;
 use Somethingwithproof\Casc\Secret\SecretResolver;
 
-final class EngineAndProvidersTest extends TestCase {
-	public function testTopologicalOrderDeterministicPlanHashAndTransactionalApply(): void {
+it('topological order deterministic plan hash and transactional apply', function () {
 		$repo    = new InMemoryStateRepository();
 		$secrets = new SecretResolver([], static fn (string $k): string|false => match ($k) {
 			'SNMP_PASS'   => 's3cr3t-auth',
@@ -95,9 +93,9 @@ YAML;
 		$plan1 = $service->plan($doc);
 		$plan2 = $service->plan($doc);
 
-		$this->assertFalse($plan1->hasErrors());
-		$this->assertTrue($plan1->hasChanges());
-		$this->assertSame($plan1->planHash, $plan2->planHash);
+		expect($plan1->hasErrors())->toBeFalse();
+		expect($plan1->hasChanges())->toBeTrue();
+		expect($plan2->planHash)->toBe($plan1->planHash);
 
 		// Verify topological domain ordering of mutation actions.
 		$mutationDomains = [];
@@ -112,85 +110,85 @@ YAML;
 		$lastIdx    = -1;
 
 		foreach ($mutationDomains as $dom) {
-			$this->assertArrayHasKey($dom, $orderIndex);
-			$this->assertGreaterThanOrEqual($lastIdx, $orderIndex[$dom], 'Out-of-order domain: ' . $dom);
+			expect($orderIndex)->toHaveKey($dom);
+			expect($orderIndex[$dom])->toBeGreaterThanOrEqual($lastIdx);
 			$lastIdx = $orderIndex[$dom];
 		}
 
 		// Verify secrets are never printed in plan text/JSON.
 		$planText = $plan1->formatText();
-		$this->assertStringNotContainsString('s3cr3t-auth', $planText);
-		$this->assertStringNotContainsString('p0ll3r-db-pass', $planText);
+		expect($planText)->not->toContain('s3cr3t-auth');
+		expect($planText)->not->toContain('p0ll3r-db-pass');
 
 		// Apply with confirmed plan hash.
 		$result = $service->apply($doc, $plan1->planHash, 'admin', 'cli');
 
-		$this->assertTrue($result->succeeded);
-		$this->assertTrue($result->replicationTriggered);
-		$this->assertTrue($result->pollerCacheUpdated);
-		$this->assertGreaterThan(0, $result->auditId);
-		$this->assertSame(['all'], $repo->replications);
-		$this->assertSame([null], $repo->pollerCacheUpdates);
-		$this->assertSame('s3cr3t-auth', $repo->settings['snmp_password']);
-		$this->assertSame('p0ll3r-db-pass', $repo->pollers[2]['dbpass']);
+		expect($result->succeeded)->toBeTrue();
+		expect($result->replicationTriggered)->toBeTrue();
+		expect($result->pollerCacheUpdated)->toBeTrue();
+		expect($result->auditId)->toBeGreaterThan(0);
+		expect($repo->replications)->toBe(['all']);
+		expect($repo->pollerCacheUpdates)->toBe([null]);
+		expect($repo->settings['snmp_password'])->toBe('s3cr3t-auth');
+		expect($repo->pollers[2]['dbpass'])->toBe('p0ll3r-db-pass');
 
 		// Audit entry must not contain resolved plaintext secrets.
 		$auditJson = (string) ($repo->audits[0]['summary_json'] ?? '');
-		$this->assertStringNotContainsString('s3cr3t-auth', $auditJson);
-		$this->assertStringNotContainsString('p0ll3r-db-pass', $auditJson);
+		expect($auditJson)->not->toContain('s3cr3t-auth');
+		expect($auditJson)->not->toContain('p0ll3r-db-pass');
 
 		// Re-planning after apply must be a clean zero-change no-op (only reference warning).
 		$planAfter = $service->plan($doc);
-		$this->assertFalse($planAfter->hasChanges());
+		expect($planAfter->hasChanges())->toBeFalse();
 
 		// Exporting live state (omitSecrets) and re-planning must report zero drift across both YAML and XML.
 		$exportedYaml = $service->export(CascCodec::YAML, ['omitSecrets' => true]);
 		$exportedXml  = $service->export(CascCodec::XML, ['omitSecrets' => true]);
-		$this->assertFalse($service->plan(CascCodec::parse(CascCodec::YAML, $exportedYaml))->hasChanges());
-		$this->assertFalse($service->plan(CascCodec::parse(CascCodec::XML, $exportedXml))->hasChanges());
-	}
+		expect($service->plan(CascCodec::parse(CascCodec::YAML, $exportedYaml))->hasChanges())->toBeFalse();
+		expect($service->plan(CascCodec::parse(CascCodec::XML, $exportedXml))->hasChanges())->toBeFalse();
+	});
 
-	public function testFailedReplicationReportsCommittedChangesAndRecordsFailedAudit(): void {
+it('failed replication reports committed changes and records failed audit', function () {
 		$repo = new InMemoryStateRepository();
 		$service = new CascService($repo, new SecretResolver());
 		$doc = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  sites:\n    - name: test-site\n      city: Toronto\n");
 		$plan = $service->plan($doc);
 		$repo->failOnOperation = 'triggerReplication';
 		$result = $service->apply($doc, $plan->planHash, 'operator', 'cli');
-		$this->assertFalse($result->succeeded);
-		$this->assertFalse($result->replicationTriggered);
-		$this->assertNotEmpty($result->applied);
-		$this->assertStringContainsString('Configuration committed', $result->errors[0]);
-		$this->assertSame('failed', $repo->audits[0]['status']);
-		$this->assertFalse($service->plan($doc)->hasChanges());
-	}
+		expect($result->succeeded)->toBeFalse();
+		expect($result->replicationTriggered)->toBeFalse();
+		expect($result->applied)->not->toBeEmpty();
+		expect($result->errors[0])->toContain('Configuration committed');
+		expect($repo->audits[0]['status'])->toBe('failed');
+		expect($service->plan($doc)->hasChanges())->toBeFalse();
+	});
 
-	public function testFailedAuditPreservesCommittedAndDriftedOutcomes(): void {
+it('failed audit preserves committed and drifted outcomes', function () {
 		$repo = new InMemoryStateRepository();
 		$service = new CascService($repo, new SecretResolver());
 		$doc = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  sites:\n    - name: audit-test\n");
 		$plan = $service->plan($doc);
 		$repo->failOnOperation = 'recordAudit';
 		$refused = $service->apply($doc, str_repeat('0', 64));
-		$this->assertStringContainsString('Plan hash mismatch', $refused->errors[0]);
-		$this->assertStringContainsString('audit', $refused->errors[1]);
-		$this->assertSame(0, $refused->auditId);
-		$this->assertSame([], $refused->applied);
+		expect($refused->errors[0])->toContain('Plan hash mismatch');
+		expect($refused->errors[1])->toContain('audit');
+		expect($refused->auditId)->toBe(0);
+		expect($refused->applied)->toBe([]);
 
 		$result = $service->apply($doc, $plan->planHash);
-		$this->assertFalse($result->succeeded);
-		$this->assertSame(0, $result->auditId);
-		$this->assertCount(1, $result->applied);
-		$this->assertTrue($result->replicationTriggered);
-		$this->assertSame(['Configuration committed. Could not record the apply audit.'], $result->errors);
+		expect($result->succeeded)->toBeFalse();
+		expect($result->auditId)->toBe(0);
+		expect($result->applied)->toHaveCount(1);
+		expect($result->replicationTriggered)->toBeTrue();
+		expect($result->errors)->toBe(['Configuration committed. Could not record the apply audit.']);
 		$after = $service->plan($doc);
-		$this->assertFalse($after->hasChanges());
+		expect($after->hasChanges())->toBeFalse();
 		$noop = $service->apply($doc, $after->planHash);
-		$this->assertFalse($noop->succeeded);
-		$this->assertSame(['Could not record the apply audit.'], $noop->errors);
-	}
+		expect($noop->succeeded)->toBeFalse();
+		expect($noop->errors)->toBe(['Could not record the apply audit.']);
+	});
 
-	public function testApplyAbortsWhenLiveStateDriftsAfterPlan(): void {
+it('apply aborts when live state drifts after plan', function () {
 		$repo    = new InMemoryStateRepository();
 		$service = new CascService($repo, new SecretResolver());
 
@@ -211,13 +209,13 @@ YAML;
 
 		$result = $service->apply($doc, $plan->planHash, 'operator', 'cli');
 
-		$this->assertFalse($result->succeeded);
-		$this->assertStringContainsString('Plan hash mismatch', $result->errors[0]);
-		$this->assertSame('Berlin', $repo->sites[1]['city']);
-		$this->assertSame('drifted', $repo->audits[0]['status']);
-	}
+		expect($result->succeeded)->toBeFalse();
+		expect($result->errors[0])->toContain('Plan hash mismatch');
+		expect($repo->sites[1]['city'])->toBe('Berlin');
+		expect($repo->audits[0]['status'])->toBe('drifted');
+	});
 
-	public function testApplyRollsBackAtomicallyOnMidApplyFailure(): void {
+it('apply rolls back atomically on mid apply failure', function () {
 		$repo    = new InMemoryStateRepository();
 		$service = new CascService($repo, new SecretResolver());
 
@@ -239,14 +237,14 @@ YAML;
 		$repo->failOnOperation = 'saveSite';
 		$result                = $service->apply($doc, $plan->planHash, 'admin', 'cli');
 
-		$this->assertFalse($result->succeeded);
-		$this->assertArrayNotHasKey('poller_interval', $repo->settings, 'Transaction rollback must revert earlier settings write');
-		$this->assertSame([], $repo->sites);
-		$this->assertSame([], $repo->replications);
-		$this->assertSame('failed', $repo->audits[0]['status']);
-	}
+		expect($result->succeeded)->toBeFalse();
+		expect($repo->settings)->not->toHaveKey('poller_interval');
+		expect($repo->sites)->toBe([]);
+		expect($repo->replications)->toBe([]);
+		expect($repo->audits[0]['status'])->toBe('failed');
+	});
 
-	public function testAdditiveDefaultAndPruneOptInProtectsPrimaryPoller(): void {
+it('additive default and prune opt in protects primary poller', function () {
 		$repo = new InMemoryStateRepository();
 		$repo->saveSite(['name' => 'keep-me', 'city' => 'Austin']);
 		$repo->saveSite(['name' => 'prune-me', 'city' => 'Dallas']);
@@ -270,21 +268,21 @@ YAML;
 
 		// Default additive mode must not delete prune-me or remote-old.
 		$planDefault = $service->plan($doc);
-		$this->assertSame(0, $planDefault->counts()['delete']);
+		expect($planDefault->counts()['delete'])->toBe(0);
 
 		// Explicit prune mode deletes prune-me & remote-old, but protects Main Poller (id=1).
 		$planPrune = $service->plan($doc, ['prune' => ['sites', 'pollers']]);
-		$this->assertSame(2, $planPrune->counts()['delete']);
-		$this->assertSame(1, $planPrune->counts()['warning']);
+		expect($planPrune->counts()['delete'])->toBe(2);
+		expect($planPrune->counts()['warning'])->toBe(1);
 
 		$apply = $service->apply($doc, $planPrune->planHash, 'admin', 'cli', ['prune' => ['sites', 'pollers']]);
-		$this->assertTrue($apply->succeeded);
-		$this->assertArrayHasKey(1, $repo->pollers, 'Primary poller id=1 must never be pruned');
-		$this->assertCount(1, $repo->sites);
-		$this->assertSame('keep-me', array_values($repo->sites)[0]['name']);
-	}
+		expect($apply->succeeded)->toBeTrue();
+		expect($repo->pollers)->toHaveKey(1);
+		expect($repo->sites)->toHaveCount(1);
+		expect(array_values($repo->sites)[0]['name'])->toBe('keep-me');
+	});
 
-	public function testSchemaRejectsAutoIncrementIdInManifest(): void {
+it('schema rejects auto increment id in manifest', function () {
 		$yaml = <<<'YAML'
 apiVersion: cacti.net/v1alpha1
 kind: CactiConfig
@@ -294,12 +292,12 @@ spec:
       name: bad-site
 YAML;
 
-		$this->expectException(CodecException::class);
-		$this->expectExceptionMessage('Auto-increment "id" is forbidden');
-		CascCodec::parse(CascCodec::YAML, $yaml);
-	}
+		expect(static function () use ($yaml): void {
+			CascCodec::parse(CascCodec::YAML, $yaml);
+		})->toThrow(CodecException::class, 'Auto-increment "id" is forbidden');
+	});
 
-	public function testDuplicateSiteNamesInDatabaseFailPlan(): void {
+it('duplicate site names in database fail plan', function () {
 		$repo = new InMemoryStateRepository();
 		$repo->saveSite(['name' => 'dup', 'city' => 'A']);
 		$repo->saveSite(['name' => 'dup', 'city' => 'B']);
@@ -308,11 +306,11 @@ YAML;
 		$doc     = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  sites:\n    - name: dup\n");
 
 		$plan = $service->plan($doc);
-		$this->assertTrue($plan->hasErrors());
-		$this->assertSame(PlanAction::ERROR, $plan->actions[0]->operation);
-	}
+		expect($plan->hasErrors())->toBeTrue();
+		expect($plan->actions[0]->operation)->toBe(PlanAction::ERROR);
+	});
 
-	public function testExternalLinksProviderRoundTripsSafePathsAndPlansPrune(): void {
+it('external links provider round trips safe paths and plans prune', function () {
 		$repo    = new InMemoryStateRepository();
 		$service = new CascService($repo, new SecretResolver());
 		$yaml = <<<'YAML'
@@ -334,46 +332,46 @@ YAML;
 		$doc  = CascCodec::parse(CascCodec::YAML, $yaml);
 		$plan = $service->plan($doc);
 
-		$this->assertFalse($plan->hasErrors());
-		$this->assertSame(2, $plan->counts()['create']);
+		expect($plan->hasErrors())->toBeFalse();
+		expect($plan->counts()['create'])->toBe(2);
 		$result = $service->apply($doc, $plan->planHash, 'admin', 'cli');
-		$this->assertTrue($result->succeeded);
-		$this->assertTrue($result->replicationTriggered);
-		$this->assertSame('on', $repo->externalLinks[1]['enabled']);
-		$this->assertSame('', $repo->externalLinks[2]['enabled']);
-		$this->assertSame(60, $repo->externalLinks[1]['refresh']);
+		expect($result->succeeded)->toBeTrue();
+		expect($result->replicationTriggered)->toBeTrue();
+		expect($repo->externalLinks[1]['enabled'])->toBe('on');
+		expect($repo->externalLinks[2]['enabled'])->toBe('');
+		expect($repo->externalLinks[1]['refresh'])->toBe(60);
 
 		$exported = $service->export(CascCodec::YAML);
-		$this->assertFalse($service->plan(CascCodec::parse(CascCodec::YAML, $exported))->hasChanges());
+		expect($service->plan(CascCodec::parse(CascCodec::YAML, $exported))->hasChanges())->toBeFalse();
 
 		$unsafe = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: ../config.php\n      title: Unsafe\n      style: CONSOLE\n");
-		$this->assertTrue($service->plan($unsafe)->hasErrors());
+		expect($service->plan($unsafe)->hasErrors())->toBeTrue();
 		$unexpected = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: status/other.php\n      title: Unexpected\n      style: CONSOLE\n      arbitrary: value\n");
-		$this->assertTrue($service->plan($unexpected)->hasErrors());
+		expect($service->plan($unexpected)->hasErrors())->toBeTrue();
 		$provider = new \Somethingwithproof\Casc\Provider\ExternalLinksProvider();
 		$secrets = new SecretResolver();
 		$link = ['contentFile' => '123', 'title' => str_repeat('x', 20), 'style' => 'CONSOLE'];
-		$this->assertSame([], $provider->validate([$link + ['sortOrder' => 0]], $secrets));
-		$this->assertNotEmpty($provider->validate([array_merge($link, ['contentFile' => 'https://example.test/a b'])], $secrets));
-		$this->assertSame([], $provider->validate([array_merge($link, ['contentFile' => 'https://example.test/a%20b'])], $secrets));
-		$this->assertNotEmpty($provider->validate([array_merge($link, ['title' => ' ' . $link['title']])], $secrets));
-		$this->assertNotEmpty($provider->validate([$link + ['sortOrder' => null]], $secrets));
+		expect($provider->validate([$link + ['sortOrder' => 0]], $secrets))->toBe([]);
+		expect($provider->validate([array_merge($link, ['contentFile' => 'https://example.test/a b'])], $secrets))->not->toBeEmpty();
+		expect($provider->validate([array_merge($link, ['contentFile' => 'https://example.test/a%20b'])], $secrets))->toBe([]);
+		expect($provider->validate([array_merge($link, ['title' => ' ' . $link['title']])], $secrets))->not->toBeEmpty();
+		expect($provider->validate([$link + ['sortOrder' => null]], $secrets))->not->toBeEmpty();
 		$numericRepo = new InMemoryStateRepository();
 		$numericRepo->saveExternalLink(['id' => 1, 'contentfile' => '123', 'enabled' => null]);
 		$provider->apply($numericRepo, [$link], $secrets);
-		$this->assertSame('', $numericRepo->externalLinks[1]['enabled']);
+		expect($numericRepo->externalLinks[1]['enabled'])->toBe('');
 		$actions = $provider->plan($numericRepo, [], $secrets, ['prune' => ['external_links']]);
-		$this->assertSame(PlanAction::DELETE, $actions[0]->operation);
-		$this->assertSame('123', $actions[0]->naturalKey);
+		expect($actions[0]->operation)->toBe(PlanAction::DELETE);
+		expect($actions[0]->naturalKey)->toBe('123');
 		$outOfRange = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: status/other.php\n      title: Too long refresh\n      style: CONSOLE\n      refresh: 4294967296\n");
-		$this->assertTrue($service->plan($outOfRange)->hasErrors());
+		expect($service->plan($outOfRange)->hasErrors())->toBeTrue();
 
 		$pruneDocument = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: status/overview.php\n      title: Status\n      style: CONSOLE\n");
 		$prune = $service->plan($pruneDocument, ['prune' => ['external_links']]);
-		$this->assertSame(1, $prune->counts()['delete']);
-	}
+		expect($prune->counts()['delete'])->toBe(1);
+	});
 
-	public function testIsolatedDeviceAndPollerFieldUpdatesIncludingClearingAssociations(): void {
+it('isolated device and poller field updates including clearing associations', function () {
 		$repo = new InMemoryStateRepository();
 		$repo->savePoller([
 			'name'          => 'remote-1',
@@ -440,19 +438,19 @@ YAML;
 				]
 			);
 			$plan = $service->plan($doc);
-			$this->assertFalse($plan->hasErrors(), $field . ': ' . $plan->formatText());
-			$this->assertSame(1, $plan->counts()['update'], 'Expected isolated UPDATE for ' . $field);
+			expect($plan->hasErrors())->toBeFalse();
+			expect($plan->counts()['update'])->toBe(1, 'Expected isolated UPDATE for ' . $field);
 
 			$apply = $service->apply($doc, $plan->planHash, 'admin', 'cli');
-			$this->assertTrue($apply->succeeded, $field);
-			$this->assertFalse($service->plan($doc)->hasChanges(), 'Expected zero drift after applying ' . $field);
+			expect($apply->succeeded)->toBeTrue();
+			expect($service->plan($doc)->hasChanges())->toBeFalse();
 		}
 
 		$savedDevice = $repo->getDevices()[0];
-		$this->assertSame('ctx-new', $savedDevice['snmp_context']);
-		$this->assertSame('80000002', $savedDevice['snmp_engine_id']);
-		$this->assertSame([], $savedDevice['data_queries']);
-		$this->assertSame([], $savedDevice['graph_templates']);
+		expect($savedDevice['snmp_context'])->toBe('ctx-new');
+		expect($savedDevice['snmp_engine_id'])->toBe('80000002');
+		expect($savedDevice['data_queries'])->toBe([]);
+		expect($savedDevice['graph_templates'])->toBe([]);
 
 		// 2. Isolated poller dbretries and dbssl updates.
 		$pollerCases = [
@@ -464,19 +462,19 @@ YAML;
 			$yaml = "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  pollers:\n    - name: remote-1\n" . $snippet;
 			$doc  = CascCodec::parse(CascCodec::YAML, $yaml);
 			$plan = $service->plan($doc);
-			$this->assertFalse($plan->hasErrors(), $field . ': ' . $plan->formatText());
-			$this->assertSame(1, $plan->counts()['update'], 'Expected isolated poller UPDATE for ' . $field);
+			expect($plan->hasErrors())->toBeFalse();
+			expect($plan->counts()['update'])->toBe(1, 'Expected isolated poller UPDATE for ' . $field);
 
 			$apply = $service->apply($doc, $plan->planHash, 'admin', 'cli');
-			$this->assertTrue($apply->succeeded, $field);
-			$this->assertFalse($service->plan($doc)->hasChanges(), 'Expected zero drift after applying poller ' . $field);
+			expect($apply->succeeded)->toBeTrue();
+			expect($service->plan($doc)->hasChanges())->toBeFalse();
 		}
 
-		$this->assertSame(5, $repo->pollers[2]['dbretries']);
-		$this->assertSame('on', $repo->pollers[2]['dbssl']);
-	}
+		expect($repo->pollers[2]['dbretries'])->toBe(5);
+		expect($repo->pollers[2]['dbssl'])->toBe('on');
+	});
 
-	public function testApplierIgnoresCallerSuppliedPlannedActionsAndPlanHashAndSupportsNumericResourceNames(): void {
+it('applier ignores caller supplied planned actions and plan hash and supports numeric resource names', function () {
 		$repo    = new InMemoryStateRepository();
 		$service = new CascService($repo, new SecretResolver());
 
@@ -502,19 +500,19 @@ YAML;
 
 		$doc  = CascCodec::parse(CascCodec::YAML, $yaml);
 		$plan = $service->plan($doc);
-		$this->assertFalse($plan->hasErrors(), $plan->formatText());
-		$this->assertSame(3, $plan->counts()['create']);
+		expect($plan->hasErrors())->toBeFalse();
+		expect($plan->counts()['create'])->toBe(3);
 
 		// Caller attempting to inject plannedActions => [] or forged planHash must not suppress apply.
 		$apply = $service->apply($doc, $plan->planHash, 'admin', 'cli', [
 			'plannedActions' => [],
 			'planHash'       => str_repeat('0', 64),
 		]);
-		$this->assertTrue($apply->succeeded, implode('; ', $apply->errors));
-		$this->assertCount(3, $apply->applied);
-		$this->assertCount(1, $repo->getSites());
-		$this->assertCount(1, $repo->getDevices());
-		$this->assertFalse($service->plan($doc)->hasChanges());
+		expect($apply->succeeded)->toBeTrue();
+		expect($apply->applied)->toHaveCount(3);
+		expect($repo->getSites())->toHaveCount(1);
+		expect($repo->getDevices())->toHaveCount(1);
+		expect($service->plan($doc)->hasChanges())->toBeFalse();
 
 		// Padded site and poller references trim consistently across plan, diff, and apply.
 		$paddedYaml = <<<'YAML'
@@ -532,15 +530,15 @@ spec:
 YAML;
 		$paddedDoc   = CascCodec::parse(CascCodec::YAML, $paddedYaml);
 		$paddedPlan  = $service->plan($paddedDoc);
-		$this->assertFalse($paddedPlan->hasErrors(), $paddedPlan->formatText());
+		expect($paddedPlan->hasErrors())->toBeFalse();
 		$paddedApply = $service->apply($paddedDoc, $paddedPlan->planHash, 'admin', 'cli');
-		$this->assertTrue($paddedApply->succeeded, implode('; ', $paddedApply->errors));
-		$this->assertSame(1, $repo->devices[2]['site_id']);
-		$this->assertSame(2, $repo->devices[2]['poller_id']);
-		$this->assertFalse($service->plan($paddedDoc)->hasChanges());
-	}
+		expect($paddedApply->succeeded)->toBeTrue();
+		expect($repo->devices[2]['site_id'])->toBe(1);
+		expect($repo->devices[2]['poller_id'])->toBe(2);
+		expect($service->plan($paddedDoc)->hasChanges())->toBeFalse();
+	});
 
-	public function testInMemoryStateRepositoryGetLatestPlanHonorsLastWriteOnTimestampTie(): void {
+it('in memory state repository get latest plan honors last write on timestamp tie', function () {
 		$repo  = new InMemoryStateRepository();
 		$hashA = str_repeat('a', 64);
 		$hashB = str_repeat('b', 64);
@@ -551,9 +549,8 @@ YAML;
 		$repo->recordPlan($hashA, 'carol', $mHash, 3, 1700000100);
 
 		$latest = $repo->getLatestPlan();
-		$this->assertNotNull($latest);
-		$this->assertSame($hashA, $latest['plan_hash']);
-		$this->assertSame('carol', $latest['actor']);
-		$this->assertSame(3, $latest['action_count']);
-	}
-}
+		expect($latest)->not->toBeNull();
+		expect($latest['plan_hash'])->toBe($hashA);
+		expect($latest['actor'])->toBe('carol');
+		expect($latest['action_count'])->toBe(3);
+	});
