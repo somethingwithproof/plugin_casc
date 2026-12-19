@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Unit;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\Casc\Codec\CascCodec;
 use Somethingwithproof\Casc\Codec\XmlCodec;
 use Somethingwithproof\Casc\Engine\CascService;
@@ -33,16 +32,31 @@ use Somethingwithproof\Casc\Repository\InMemoryStateRepository;
 use Somethingwithproof\Casc\Repository\ReadCachedStateRepository;
 use Somethingwithproof\Casc\Secret\SecretResolver;
 
-final class PerformanceAndCachingTest extends TestCase {
-	private string $tempDir = '';
+function wm_test_performance_and_caching_test_registerBenchPlugin(ProviderRegistrar $registrar) {
+		/** @var list<string> $slugs */
+		$slugs = $GLOBALS['__casc_test_slugs'];
+		/** @var int $idx */
+		$idx  = $GLOBALS['__casc_test_idx'];
+		$slug = $slugs[$idx];
+		$GLOBALS['__casc_test_idx'] = $idx + 1;
 
-	protected function setUp(): void {
+		$registrar->register([
+			'slug'          => $slug,
+			'schemaVersion' => '1',
+			'export'        => static fn (array $o): array => [],
+			'validate'      => static fn (array $c): array => [],
+			'plan'          => static fn (array $c, array $o): array => [],
+			'apply'         => static fn (array $c, string $h, array $o): array => ['ok' => true],
+		]);
+	}
+
+beforeEach(function () {
 		$this->tempDir          = sys_get_temp_dir() . '/casc_perf_test_' . bin2hex(random_bytes(6));
 		$GLOBALS['__casc_mock'] = [];
 		mkdir($this->tempDir . '/templates', 0700, true);
-	}
+	});
 
-	protected function tearDown(): void {
+afterEach(function () {
 		$GLOBALS['__casc_mock'] = [];
 
 		if ($this->tempDir !== '' && is_dir($this->tempDir)) {
@@ -52,9 +66,9 @@ final class PerformanceAndCachingTest extends TestCase {
 			@rmdir($this->tempDir . '/templates');
 			@rmdir($this->tempDir);
 		}
-	}
+	});
 
-	public function testCactiStateRepositoryUsesConstantBulkSqlQueriesForDevicesAndTrees(): void {
+it('cacti state repository uses constant bulk sql queries for devices and trees', function () {
 		$hosts = [];
 		$dqs   = [];
 		$gts   = [];
@@ -104,19 +118,19 @@ final class PerformanceAndCachingTest extends TestCase {
 		$repo = new CactiStateRepository('/nonexistent', false);
 
 		$loadedDevices = $repo->getDevices();
-		$this->assertCount(50, $loadedDevices);
-		$this->assertSame(3, $queryCount, 'getDevices() must execute exactly 3 bulk SQL queries regardless of host count');
-		$this->assertSame(['Interface Stats'], $loadedDevices[49]['data_queries']);
-		$this->assertSame(['Uptime'], $loadedDevices[49]['graph_templates']);
+		expect($loadedDevices)->toHaveCount(50);
+		expect($queryCount)->toBe(3, 'getDevices() must execute exactly 3 bulk SQL queries regardless of host count');
+		expect($loadedDevices[49]['data_queries'])->toBe(['Interface Stats']);
+		expect($loadedDevices[49]['graph_templates'])->toBe(['Uptime']);
 
 		$queryCount  = 0;
 		$loadedTrees = $repo->getTrees();
-		$this->assertCount(10, $loadedTrees);
-		$this->assertSame(2, $queryCount, 'getTrees() must execute exactly 2 bulk SQL queries regardless of tree count');
-		$this->assertSame('Root 10', $loadedTrees[9]['items'][0]['header']);
-	}
+		expect($loadedTrees)->toHaveCount(10);
+		expect($queryCount)->toBe(2, 'getTrees() must execute exactly 2 bulk SQL queries regardless of tree count');
+		expect($loadedTrees[9]['items'][0]['header'])->toBe('Root 10');
+	});
 
-	public function testReadCachedStateRepositoryCachesReadsAndInvalidatesOnWrites(): void {
+it('read cached state repository caches reads and invalidates on writes', function () {
 		$inner = new InMemoryStateRepository();
 		$inner->settings = ['poller_interval' => '300'];
 		$inner->saveSite(['name' => 's1', 'city' => 'Austin']);
@@ -129,61 +143,61 @@ final class PerformanceAndCachingTest extends TestCase {
 		$cached = new ReadCachedStateRepository($inner);
 
 		// Warm every read cache.
-		$this->assertSame(['poller_interval' => '300'], $cached->getSettings());
-		$this->assertCount(1, $cached->getSites());
-		$this->assertCount(2, $cached->getPollers());
-		$this->assertSame([], $cached->getHostTemplates());
-		$this->assertSame([], $cached->getDataQueries());
-		$this->assertSame([], $cached->getGraphTemplates());
-		$this->assertCount(1, $cached->getDevices());
-		$this->assertCount(1, $cached->getTrees());
-		$this->assertCount(1, $cached->getPlugins());
+		expect($cached->getSettings())->toBe(['poller_interval' => '300']);
+		expect($cached->getSites())->toHaveCount(1);
+		expect($cached->getPollers())->toHaveCount(2);
+		expect($cached->getHostTemplates())->toBe([]);
+		expect($cached->getDataQueries())->toBe([]);
+		expect($cached->getGraphTemplates())->toBe([]);
+		expect($cached->getDevices())->toHaveCount(1);
+		expect($cached->getTrees())->toHaveCount(1);
+		expect($cached->getPlugins())->toHaveCount(1);
 
 		// Underlying direct mutation is hidden until cache invalidation.
 		$inner->settings['poller_interval'] = '60';
-		$this->assertSame('300', $cached->getSettings()['poller_interval']);
+		expect($cached->getSettings()['poller_interval'])->toBe('300');
 
 		// Mutations through proxy invalidate corresponding caches.
 		$cached->setSetting('poller_interval', '120');
-		$this->assertSame('120', $cached->getSettings()['poller_interval']);
+		expect($cached->getSettings()['poller_interval'])->toBe('120');
 		$cached->deleteSetting('poller_interval');
-		$this->assertSame([], $cached->getSettings());
+		expect($cached->getSettings())->toBe([]);
 
 		$siteId = $cached->saveSite(['name' => 's2', 'city' => 'Boston']);
-		$this->assertCount(2, $cached->getSites());
+		expect($cached->getSites())->toHaveCount(2);
 		$cached->deleteSite($siteId);
-		$this->assertCount(1, $cached->getSites());
+		expect($cached->getSites())->toHaveCount(1);
 
 		$pollerId = $cached->savePoller(['name' => 'p3', 'hostname' => 'p3.local']);
-		$this->assertCount(3, $cached->getPollers());
+		expect($cached->getPollers())->toHaveCount(3);
 		$cached->deletePoller($pollerId);
-		$this->assertCount(2, $cached->getPollers());
+		expect($cached->getPollers())->toHaveCount(2);
 
 		$devId = $cached->saveDevice(['external_id' => 'd2', 'hostname' => '10.0.0.2', 'description' => 'D2']);
-		$this->assertCount(2, $cached->getDevices());
+		expect($cached->getDevices())->toHaveCount(2);
 		$cached->deleteDevice($devId);
-		$this->assertCount(1, $cached->getDevices());
+		expect($cached->getDevices())->toHaveCount(1);
 
 		$treeId = $cached->saveTree(['name' => 't2', 'items' => []]);
-		$this->assertCount(2, $cached->getTrees());
+		expect($cached->getTrees())->toHaveCount(2);
 		$cached->deleteTree($treeId);
-		$this->assertCount(1, $cached->getTrees());
+		expect($cached->getTrees())->toHaveCount(1);
 
 		$cached->setPluginEnabled('mcp', true);
-		$this->assertCount(2, $cached->getPlugins());
+		expect($cached->getPlugins())->toHaveCount(2);
 
-		$this->assertTrue($cached->importTemplateXml('<cacti/>', 'System Default', false));
-		$this->assertTrue($cached->importTemplatePackage('/tmp/a.xml.gz', 'System Default', false));
-		$this->assertSame('<cacti/>', $cached->exportTemplateXml('host_template', 1));
+		expect($cached->importTemplateXml('<cacti/>', 'System Default', false))->toBeTrue();
+		expect($cached->importTemplatePackage('/tmp/a.xml.gz', 'System Default', false))->toBeTrue();
+		expect($cached->exportTemplateXml('host_template', 1))->toBe('<cacti/>');
 
 		$cached->beginTransaction();
 		$cached->triggerReplication('all');
 		$cached->triggerPollerCacheUpdate(null);
 		$cached->recordPlan(str_repeat('a', 64), 'admin', str_repeat('b', 64), 2, 1700000000);
-		$this->assertNotNull($cached->getLatestPlan());
+		expect($cached->getLatestPlan())->not->toBeNull();
 		$auditId = $cached->recordAudit(['actor' => 'admin', 'plan_hash' => str_repeat('a', 64)]);
-		$this->assertGreaterThan(0, $auditId);
-		$this->assertCount(1, $cached->getRecentAudits(5));
+		expect($auditId)->toBeGreaterThan(0);
+		expect($cached->getRecentAudits(5))->toHaveCount(1);
 		$cached->commit();
 
 		$cached->beginTransaction();
@@ -197,11 +211,11 @@ final class PerformanceAndCachingTest extends TestCase {
 		$driftPlan   = $driftSvc->plan($driftDoc);
 		$driftInner->saveSite(['name' => 's-drift', 'city' => 'Boston']);
 		$driftApply  = $driftSvc->apply($driftDoc, $driftPlan->planHash, 'admin', 'cli');
-		$this->assertFalse($driftApply->succeeded);
-		$this->assertStringContainsString('Plan hash mismatch', $driftApply->errors[0]);
-	}
+		expect($driftApply->succeeded)->toBeFalse();
+		expect($driftApply->errors[0])->toContain('Plan hash mismatch');
+	});
 
-	public function testSharedSecretResolutionAndTemplateInspectionAreDeduplicated(): void {
+it('shared secret resolution and template inspection are deduplicated', function () {
 		$envLookups = 0;
 		$secrets    = new SecretResolver([], static function (string $var) use (&$envLookups): string|false {
 			$envLookups++;
@@ -254,19 +268,19 @@ final class PerformanceAndCachingTest extends TestCase {
 		);
 
 		$plan = $service->plan($doc, ['baseDir' => $this->tempDir], 'test', false);
-		$this->assertFalse($plan->hasErrors());
-		$this->assertSame(1, $envLookups, 'Shared env: secret across 20 devices must resolve once per plan()');
-		$this->assertSame(1, $compileCalls, 'TemplatesProvider::plan() must inspect/compile each template once, not twice');
-	}
+		expect($plan->hasErrors())->toBeFalse();
+		expect($envLookups)->toBe(1, 'Shared env: secret across 20 devices must resolve once per plan()');
+		expect($compileCalls)->toBe(1, 'TemplatesProvider::plan() must inspect/compile each template once, not twice');
+	});
 
-	public function testFiftySiblingPluginProvidersDispatchAndCacheSortedOrder(): void {
+it('fifty sibling plugin providers dispatch and cache sorted order', function () {
 		$hooks = [];
 		$slugs = [];
 
 		for ($i = 50; $i >= 1; $i--) {
 			$slug    = sprintf('plug_%02d', $i);
 			$slugs[] = $slug;
-			$hooks[] = ['name' => $slug, 'file' => 'setup.php', 'function' => self::class . '::registerBenchPlugin'];
+			$hooks[] = ['name' => $slug, 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\\wm_test_performance_and_caching_test_registerBenchPlugin'];
 		}
 
 		$GLOBALS['__casc_test_slugs'] = $slugs;
@@ -278,14 +292,14 @@ final class PerformanceAndCachingTest extends TestCase {
 		$all1 = $registry->all();
 		$all2 = $registry->all();
 
-		$this->assertCount(50, $all1);
-		$this->assertSame('plug_01', $all1[0]->slug);
-		$this->assertSame('plug_50', $all1[49]->slug);
-		$this->assertSame($all1, $all2);
-		$this->assertSame([], $registry->faults());
-	}
+		expect($all1)->toHaveCount(50);
+		expect($all1[0]->slug)->toBe('plug_01');
+		expect($all1[49]->slug)->toBe('plug_50');
+		expect($all2)->toBe($all1);
+		expect($registry->faults())->toBe([]);
+	});
 
-	public function testXmlCodecRoundTripsControlEscapesAndSpecialCharacters(): void {
+it('xml codec round trips control escapes and special characters', function () {
 		$doc = new CascDocument(
 			CascDocument::API_VERSION,
 			CascDocument::KIND,
@@ -304,35 +318,10 @@ final class PerformanceAndCachingTest extends TestCase {
 
 		$xml    = CascCodec::write(CascCodec::XML, $doc);
 		$parsed = CascCodec::parse(CascCodec::XML, $xml);
-		$this->assertSame($doc->toCanonicalArray(), $parsed->toCanonicalArray());
+		expect($parsed->toCanonicalArray())->toBe($doc->toCanonicalArray());
 
 		// Empty root sections emit self-closing root element that parses back cleanly.
 		$emptyXml    = XmlCodec::write(['apiVersion' => CascDocument::API_VERSION, 'kind' => CascDocument::KIND]);
 		$emptyParsed = XmlCodec::parse($emptyXml);
-		$this->assertSame(CascDocument::API_VERSION, $emptyParsed->data['apiVersion']);
-	}
-
-	/**
-	 * Hook callback helper for 50-provider dispatch testing.
-	 *
-	 * @param ProviderRegistrar $registrar Scoped plugin provider registrar.
-	 * @return void
-	 */
-	public static function registerBenchPlugin(ProviderRegistrar $registrar): void {
-		/** @var list<string> $slugs */
-		$slugs = $GLOBALS['__casc_test_slugs'];
-		/** @var int $idx */
-		$idx  = $GLOBALS['__casc_test_idx'];
-		$slug = $slugs[$idx];
-		$GLOBALS['__casc_test_idx'] = $idx + 1;
-
-		$registrar->register([
-			'slug'          => $slug,
-			'schemaVersion' => '1',
-			'export'        => static fn (array $o): array => [],
-			'validate'      => static fn (array $c): array => [],
-			'plan'          => static fn (array $c, array $o): array => [],
-			'apply'         => static fn (array $c, string $h, array $o): array => ['ok' => true],
-		]);
-	}
-}
+		expect($emptyParsed->data['apiVersion'])->toBe(CascDocument::API_VERSION);
+	});

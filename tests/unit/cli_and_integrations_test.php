@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Unit;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\Casc\Cli\CliRunner;
 use Somethingwithproof\Casc\Codec\YamlReader;
 use Somethingwithproof\Casc\Engine\CascService;
@@ -35,26 +34,65 @@ use Somethingwithproof\Casc\Schema;
 use Somethingwithproof\Casc\Secret\SecretResolver;
 use Somethingwithproof\Casc\Settings;
 
-final class CliAndIntegrationsTest extends TestCase {
-	private string $tempDir = '';
+function wm_test_cli_and_integrations_test_assertValidDoctorDescriptor(array $check) {
+		foreach (['id', 'plugin', 'category', 'title', 'status', 'message', 'details', 'remediation'] as $key) {
+			expect($check)->toHaveKey($key);
+		}
 
-	protected function setUp(): void {
+		expect($check['id'])->toBeString();
+		expect($check['id'])->toStartWith('casc.');
+		expect($check['id'])->toMatch('/\A[a-z0-9_.]{1,128}\z/');
+		expect($check['plugin'])->toBe('casc');
+		expect($check['category'])->toBe('CasC');
+		expect($check['title'])->toBeString();
+		expect(trim($check['title']))->not->toBe('');
+		expect(strlen($check['title']))->toBeLessThanOrEqual(256);
+		expect(['ok', 'warn', 'fail', 'info'])->toContain($check['status']);
+		expect($check['message'])->toBeString();
+		expect(trim($check['message']))->not->toBe('');
+		expect(strlen($check['message']))->toBeLessThanOrEqual(2048);
+		expect($check['details'])->toBeArray();
+		expect(strlen(json_encode($check['details'], JSON_THROW_ON_ERROR)))->toBeLessThanOrEqual(16384);
+		expect($check['remediation'])->toBeString();
+		expect(strlen($check['remediation']))->toBeLessThanOrEqual(2048);
+	}
+
+function wm_test_cli_and_integrations_test_removeTree(string $path) {
+		foreach (scandir($path) ?: [] as $entry) {
+			if ($entry === '.' || $entry === '..') {
+				continue;
+			}
+
+			$full = $path . '/' . $entry;
+
+			if (is_link($full) || is_file($full)) {
+				@chmod($full, 0600);
+				@unlink($full);
+			} elseif (is_dir($full)) {
+				wm_test_cli_and_integrations_test_removeTree($full);
+			}
+		}
+
+		@rmdir($path);
+	}
+
+beforeEach(function () {
 		$this->tempDir          = sys_get_temp_dir() . '/casc_cli_test_' . bin2hex(random_bytes(6));
 		$GLOBALS['__casc_mock'] = [];
 		$GLOBALS['__casc_options'] = [];
 		mkdir($this->tempDir, 0700, true);
-	}
+	});
 
-	protected function tearDown(): void {
+afterEach(function () {
 		$GLOBALS['__casc_mock']    = [];
 		$GLOBALS['__casc_options'] = [];
 
 		if ($this->tempDir !== '' && is_dir($this->tempDir)) {
-			$this->removeTree($this->tempDir);
+			wm_test_cli_and_integrations_test_removeTree($this->tempDir);
 		}
-	}
+	});
 
-	public function testCliExportValidatePlanApplyAndDriftLifecycle(): void {
+it('cli export validate plan apply and drift lifecycle', function () {
 		$repo                                      = new InMemoryStateRepository();
 		$repo->hostTemplates[]                     = ['id' => 1, 'hash' => 'abcdef0123456789abcdef0123456789', 'name' => 'Linux Host', 'class' => ''];
 		$repo->templateExports['host_template:1']  = '<cacti><hash_020102abcdef0123456789abcdef0123456789><name>Linux Host</name></hash_020102abcdef0123456789abcdef0123456789></cacti>';
@@ -64,40 +102,40 @@ final class CliAndIntegrationsTest extends TestCase {
 
 		// Help and unknown command handling.
 		$helpRes = $cli->run(['--help']);
-		$this->assertSame(0, $helpRes['exitCode']);
-		$this->assertStringContainsString('usage:', $helpRes['stdout']);
+		expect($helpRes['exitCode'])->toBe(0);
+		expect($helpRes['stdout'])->toContain('usage:');
 
 		$badCmd = $cli->run(['bogus']);
-		$this->assertSame(1, $badCmd['exitCode']);
-		$this->assertStringContainsString('Unknown command', $badCmd['stderr']);
+		expect($badCmd['exitCode'])->toBe(1);
+		expect($badCmd['stderr'])->toContain('Unknown command');
 
 		$badOpt = $cli->run(['export', '--format']);
-		$this->assertSame(1, $badOpt['exitCode']);
-		$this->assertStringContainsString('requires a value', $badOpt['stderr']);
+		expect($badOpt['exitCode'])->toBe(1);
+		expect($badOpt['stderr'])->toContain('requires a value');
 
 		$badPos = $cli->run(['export', 'positional']);
-		$this->assertSame(1, $badPos['exitCode']);
+		expect($badPos['exitCode'])->toBe(1);
 
 		$badFmt = $cli->run(['export', '--format=toml']);
-		$this->assertSame(1, $badFmt['exitCode']);
+		expect($badFmt['exitCode'])->toBe(1);
 
 		// Export to stdout.
 		$stdoutExp = $cli->run(['export', '--format=yaml']);
-		$this->assertSame(0, $stdoutExp['exitCode']);
-		$this->assertStringContainsString('apiVersion: cacti.net/v1alpha1', $stdoutExp['stdout']);
+		expect($stdoutExp['exitCode'])->toBe(0);
+		expect($stdoutExp['stdout'])->toContain('apiVersion: cacti.net/v1alpha1');
 
 		// Export with split templates.
 		$exportPath = $this->tempDir . '/exported.yaml';
 		$tplDir     = $this->tempDir . '/templates';
 		$expRes     = $cli->run(['export', '--format=yaml', '--output=' . $exportPath, '--split-templates=' . $tplDir]);
 
-		$this->assertSame(0, $expRes['exitCode']);
-		$this->assertFileExists($exportPath);
-		$this->assertFileExists($tplDir . '/linux_host.xml');
+		expect($expRes['exitCode'])->toBe(0);
+		expect($exportPath)->toBeFile();
+		expect($tplDir . '/linux_host.xml')->toBeFile();
 
 		// Validate exported manifest.
 		$valRes = $cli->run(['validate', '--file=' . $exportPath]);
-		$this->assertSame(0, $valRes['exitCode']);
+		expect($valRes['exitCode'])->toBe(0);
 
 		// Write desired manifest with a new site and setting.
 		$desiredPath = $this->tempDir . '/desired.yaml';
@@ -117,48 +155,48 @@ YAML);
 
 		// Plan returns exit 2 when changes are planned and prints planHash in JSON.
 		$planRes = $cli->run(['plan', '--file=' . $desiredPath, '--format=json']);
-		$this->assertSame(2, $planRes['exitCode']);
+		expect($planRes['exitCode'])->toBe(2);
 
 		/** @var array{planHash: string, counts: array{create: int}} $planJson */
 		$planJson = json_decode($planRes['stdout'], true, 512, JSON_THROW_ON_ERROR);
-		$this->assertSame(2, $planJson['counts']['create']);
-		$this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $planJson['planHash']);
+		expect($planJson['counts']['create'])->toBe(2);
+		expect($planJson['planHash'])->toMatch('/^[a-f0-9]{64}$/');
 
 		// Plan text format & unsupported format error.
 		$planTextRes = $cli->run(['plan', '--file', $desiredPath, '--format=text', '--prune=sites']);
-		$this->assertSame(2, $planTextRes['exitCode']);
-		$this->assertSame(1, $cli->run(['plan', '--file=' . $desiredPath, '--format=csv'])['exitCode']);
+		expect($planTextRes['exitCode'])->toBe(2);
+		expect($cli->run(['plan', '--file=' . $desiredPath, '--format=csv'])['exitCode'])->toBe(1);
 
 		// Drift (nagios) returns exit 1 (WARNING) before apply; JSON drift returns exit 2.
 		$driftBefore = $cli->run(['drift', '--file=' . $desiredPath, '--format=nagios']);
-		$this->assertSame(1, $driftBefore['exitCode']);
-		$this->assertStringStartsWith('CASC WARNING -', $driftBefore['stdout']);
+		expect($driftBefore['exitCode'])->toBe(1);
+		expect($driftBefore['stdout'])->toStartWith('CASC WARNING -');
 
 		$driftJsonBefore = $cli->run(['drift', '--file=' . $desiredPath, '--format=json']);
-		$this->assertSame(2, $driftJsonBefore['exitCode']);
-		$this->assertSame(1, $cli->run(['drift', '--file=' . $desiredPath, '--format=csv'])['exitCode']);
+		expect($driftJsonBefore['exitCode'])->toBe(2);
+		expect($cli->run(['drift', '--file=' . $desiredPath, '--format=csv'])['exitCode'])->toBe(1);
 
 		// Apply without --confirm is refused.
 		$applyNoConfirm = $cli->run(['apply', '--file=' . $desiredPath]);
-		$this->assertSame(1, $applyNoConfirm['exitCode']);
+		expect($applyNoConfirm['exitCode'])->toBe(1);
 
 		// Apply with confirmed plan hash succeeds.
 		$applyOk = $cli->run(['apply', '--file=' . $desiredPath, '--confirm=' . $planJson['planHash']]);
-		$this->assertSame(0, $applyOk['exitCode']);
+		expect($applyOk['exitCode'])->toBe(0);
 
 		// Drift (nagios) returns exit 0 (OK) after apply.
 		$driftAfter = $cli->run(['drift', '--file=' . $desiredPath, '--format=nagios']);
-		$this->assertSame(0, $driftAfter['exitCode']);
-		$this->assertStringStartsWith('CASC OK -', $driftAfter['stdout']);
+		expect($driftAfter['exitCode'])->toBe(0);
+		expect($driftAfter['stdout'])->toStartWith('CASC OK -');
 
 		// Missing file in nagios drift returns exit 3 (UNKNOWN) and JSON returns exit 1.
 		$driftUnknown = $cli->run(['drift', '--file=' . $this->tempDir . '/nope.yaml', '--format=nagios']);
-		$this->assertSame(3, $driftUnknown['exitCode']);
-		$this->assertStringStartsWith('CASC UNKNOWN -', $driftUnknown['stdout']);
-		$this->assertSame(1, $cli->run(['drift', '--file=' . $this->tempDir . '/nope.yaml', '--format=json'])['exitCode']);
-	}
+		expect($driftUnknown['exitCode'])->toBe(3);
+		expect($driftUnknown['stdout'])->toStartWith('CASC UNKNOWN -');
+		expect($cli->run(['drift', '--file=' . $this->tempDir . '/nope.yaml', '--format=json'])['exitCode'])->toBe(1);
+	});
 
-	public function testMcpAbilitiesAndDoctorChecksContractModeListAndRun(): void {
+it('mcp abilities and doctor checks contract mode list and run', function () {
 		$repo     = new InMemoryStateRepository();
 		$service  = new CascService($repo, new SecretResolver());
 		$baseline = $this->tempDir . '/baseline.yaml';
@@ -183,21 +221,21 @@ YAML);
 			static fn (int $uid): bool => $uid === 1
 		);
 
-		$this->assertArrayHasKey('casc-get-status', $registered);
-		$this->assertArrayHasKey('casc-check-drift', $registered);
-		$this->assertSame(['readOnly' => true, 'destructive' => false, 'idempotent' => true], $registered['casc-check-drift']['annotations']);
+		expect($registered)->toHaveKey('casc-get-status');
+		expect($registered)->toHaveKey('casc-check-drift');
+		expect($registered['casc-check-drift']['annotations'])->toBe(['readOnly' => true, 'destructive' => false, 'idempotent' => true]);
 
 		/** @var callable(int, \stdClass): array<string, mixed> $execStatus */
 		$execStatus = $registered['casc-get-status']['execute'];
 		$statusOut  = $execStatus(1, new \stdClass());
-		$this->assertTrue($statusOut['baselineConfigured']);
+		expect($statusOut['baselineConfigured'])->toBeTrue();
 
 		/** @var callable(int, \stdClass): array<string, mixed> $execDrift */
 		$execDrift = $registered['casc-check-drift']['execute'];
 		$driftOut  = $execDrift(1, new \stdClass());
-		$this->assertTrue($driftOut['configured']);
-		$this->assertTrue($driftOut['drifted']);
-		$this->assertSame(1, $driftOut['create']);
+		expect($driftOut['configured'])->toBeTrue();
+		expect($driftOut['drifted'])->toBeTrue();
+		expect($driftOut['create'])->toBe(1);
 
 		// Doctor checks: mode=list must return metadata-only descriptors with status='info' without invoking factories.
 		$factoryCalls = 0;
@@ -215,19 +253,19 @@ YAML);
 			['mode' => 'list', 'plugin' => 'casc']
 		);
 
-		$this->assertSame(0, $factoryCalls, 'mode=list must not execute runtime factories');
-		$this->assertCount(3, $listChecks);
+		expect($factoryCalls)->toBe(0, 'mode=list must not execute runtime factories');
+		expect($listChecks)->toHaveCount(3);
 
 		$expectedIds = ['casc.secret_dirs', 'casc.baseline_drift', 'casc.plugin_providers'];
 		$seenIds     = [];
 
 		foreach ($listChecks as $check) {
-			$this->assertValidDoctorDescriptor($check);
-			$this->assertSame('info', $check['status']);
+			wm_test_cli_and_integrations_test_assertValidDoctorDescriptor($check);
+			expect($check['status'])->toBe('info');
 			$seenIds[] = $check['id'];
 		}
 
-		$this->assertSame($expectedIds, $seenIds);
+		expect($seenIds)->toBe($expectedIds);
 
 		// Doctor checks: mode=run executes checks and returns ok|warn|fail statuses.
 		$secretDir = $this->tempDir;
@@ -237,30 +275,30 @@ YAML);
 			['mode' => 'run', 'plugin' => 'casc']
 		);
 
-		$this->assertCount(3, $runChecks);
+		expect($runChecks)->toHaveCount(3);
 		$byId = [];
 
 		foreach ($runChecks as $check) {
-			$this->assertValidDoctorDescriptor($check);
+			wm_test_cli_and_integrations_test_assertValidDoctorDescriptor($check);
 			$byId[$check['id']] = $check;
 		}
 
-		$this->assertSame('ok', $byId['casc.secret_dirs']['status']);
-		$this->assertSame('warn', $byId['casc.baseline_drift']['status']);
-		$this->assertNotSame('', $byId['casc.baseline_drift']['remediation']);
-		$this->assertSame('ok', $byId['casc.plugin_providers']['status']);
+		expect($byId['casc.secret_dirs']['status'])->toBe('ok');
+		expect($byId['casc.baseline_drift']['status'])->toBe('warn');
+		expect($byId['casc.baseline_drift']['remediation'])->not->toBe('');
+		expect($byId['casc.plugin_providers']['status'])->toBe('ok');
 
 		// Doctor checks: omitted context defaults safely to mode=run.
 		$defaultChecks = DoctorChecks::build(
 			static fn (): CascService => $service,
 			static fn (): Settings => new Settings([], '', false)
 		);
-		$this->assertSame('ok', $defaultChecks[0]['status']);
-		$this->assertSame('ok', $defaultChecks[1]['status']);
-		$this->assertSame('ok', $defaultChecks[2]['status']);
-	}
+		expect($defaultChecks[0]['status'])->toBe('ok');
+		expect($defaultChecks[1]['status'])->toBe('ok');
+		expect($defaultChecks[2]['status'])->toBe('ok');
+	});
 
-	public function testDoctorChecksWarningAndFailureBranches(): void {
+it('doctor checks warning and failure branches', function () {
 		$repo     = new InMemoryStateRepository();
 		$registry = new ProviderRegistry();
 		$registry->dispatchHooks([
@@ -290,15 +328,15 @@ YAML);
 		);
 
 		foreach ($checks as $check) {
-			$this->assertValidDoctorDescriptor($check);
+			wm_test_cli_and_integrations_test_assertValidDoctorDescriptor($check);
 		}
 
-		$this->assertSame('warn', $checks[0]['status']);
-		$this->assertStringContainsString('Directory missing', $checks[0]['message']);
-		$this->assertStringContainsString('symlink', $checks[0]['message']);
-		$this->assertStringContainsString('world-writable', $checks[0]['message']);
-		$this->assertSame('fail', $checks[1]['status']);
-		$this->assertSame('warn', $checks[2]['status']);
+		expect($checks[0]['status'])->toBe('warn');
+		expect($checks[0]['message'])->toContain('Directory missing');
+		expect($checks[0]['message'])->toContain('symlink');
+		expect($checks[0]['message'])->toContain('world-writable');
+		expect($checks[1]['status'])->toBe('fail');
+		expect($checks[2]['status'])->toBe('warn');
 
 		// Baseline with plan error -> status 'fail'.
 		$errorBaseline = $this->tempDir . '/plan_error.yaml';
@@ -309,7 +347,7 @@ YAML);
 			static fn (): Settings => new Settings([], $errorBaseline, false),
 			['mode' => 'run']
 		);
-		$this->assertSame('fail', $planErrChecks[1]['status']);
+		expect($planErrChecks[1]['status'])->toBe('fail');
 
 		// Unreadable/missing baseline -> status 'warn'.
 		$missingBaseline       = $this->tempDir . '/missing.yaml';
@@ -318,7 +356,7 @@ YAML);
 			static fn (): Settings => new Settings([], $missingBaseline, false),
 			['mode' => 'run']
 		);
-		$this->assertSame('warn', $missingBaselineChecks[1]['status']);
+		expect($missingBaselineChecks[1]['status'])->toBe('warn');
 
 		// Clean matching baseline -> status 'ok'.
 		$cleanBaseline = $this->tempDir . '/clean.yaml';
@@ -328,10 +366,10 @@ YAML);
 			static fn (): Settings => new Settings([], $cleanBaseline, false),
 			['mode' => 'run']
 		);
-		$this->assertSame('ok', $cleanChecks[1]['status']);
-	}
+		expect($cleanChecks[1]['status'])->toBe('ok');
+	});
 
-	public function testDebugInfoApiResourcesAndStaticSchemaContract(): void {
+it('debug info api resources and static schema contract', function () {
 		$repo     = new InMemoryStateRepository();
 		$service  = new CascService($repo, new SecretResolver());
 		$baseline = $this->tempDir . '/base.yaml';
@@ -343,21 +381,21 @@ YAML);
 			'0.1.0'
 		);
 
-		$this->assertCount(1, $sections);
+		expect($sections)->toHaveCount(1);
 		$section = $sections[0];
-		$this->assertSame('casc.runtime', $section['id']);
-		$this->assertSame('casc', $section['plugin']);
-		$this->assertSame('CasC Runtime', $section['label']);
-		$this->assertFalse($section['private']);
-		$this->assertSame('0.1.0', $section['fields']['version']['value']);
-		$this->assertSame((string) Schema::VERSION, $section['fields']['schema_version']['value']);
-		$this->assertSame('yes', $section['fields']['baseline_configured']['value']);
-		$this->assertSame(1, $section['fields']['secret_dirs_count']['value']);
-		$this->assertSame(0, $section['fields']['registered_providers_count']['value']);
+		expect($section['id'])->toBe('casc.runtime');
+		expect($section['plugin'])->toBe('casc');
+		expect($section['label'])->toBe('CasC Runtime');
+		expect($section['private'])->toBeFalse();
+		expect($section['fields']['version']['value'])->toBe('0.1.0');
+		expect($section['fields']['schema_version']['value'])->toBe((string) Schema::VERSION);
+		expect($section['fields']['baseline_configured']['value'])->toBe('yes');
+		expect($section['fields']['secret_dirs_count']['value'])->toBe(1);
+		expect($section['fields']['registered_providers_count']['value'])->toBe(0);
 
 		// Ensure no secret file paths leak in debug info JSON.
 		$encoded = json_encode($sections, JSON_THROW_ON_ERROR);
-		$this->assertStringNotContainsString('/run/secrets', $encoded);
+		expect($encoded)->not->toContain('/run/secrets');
 
 		// api_register_resources returns canonical plugin_rest descriptor referencing schema/casc.schema.yaml.
 		$existing = [['plugin' => 'other', 'collection' => 'otherHealth', 'realm_read' => 'other_view.php', 'handlers' => ['list' => static fn (): array => []]]];
@@ -366,59 +404,59 @@ YAML);
 			static fn (): CascService => $service,
 			static fn (): Settings => new Settings([], $baseline, false)
 		);
-		$this->assertCount(2, $combined);
+		expect($combined)->toHaveCount(2);
 
 		$cascResources = array_values(array_filter($combined, static fn (array $r): bool => ($r['plugin'] ?? '') === 'casc'));
-		$this->assertCount(1, $cascResources);
+		expect($cascResources)->toHaveCount(1);
 		$res = $cascResources[0];
-		$this->assertSame('casc', $res['plugin']);
-		$this->assertSame('cascStatus', $res['collection']);
-		$this->assertMatchesRegularExpression('/^[a-z][A-Za-z0-9]{2,63}$/', (string) $res['collection']);
-		$this->assertSame('casc_view.php', $res['realm_read']);
-		$this->assertSame('schema/casc.schema.yaml', $res['schema']);
-		$this->assertIsArray($res['handlers']);
-		$this->assertIsCallable($res['handlers']['list'] ?? null);
-		$this->assertIsCallable($res['handlers']['get'] ?? null);
+		expect($res['plugin'])->toBe('casc');
+		expect($res['collection'])->toBe('cascStatus');
+		expect((string) $res['collection'])->toMatch('/^[a-z][A-Za-z0-9]{2,63}$/');
+		expect($res['realm_read'])->toBe('casc_view.php');
+		expect($res['schema'])->toBe('schema/casc.schema.yaml');
+		expect($res['handlers'])->toBeArray();
+		expect($res['handlers']['list'] ?? null)->toBeCallable();
+		expect($res['handlers']['get'] ?? null)->toBeCallable();
 
 		$listed = ($res['handlers']['list'])([]);
-		$this->assertCount(1, $listed);
-		$this->assertSame('summary', $listed[0]['id']);
-		$this->assertTrue($listed[0]['baselineConfigured']);
+		expect($listed)->toHaveCount(1);
+		expect($listed[0]['id'])->toBe('summary');
+		expect($listed[0]['baselineConfigured'])->toBeTrue();
 
 		$fetched = ($res['handlers']['get'])('summary', []);
-		$this->assertIsArray($fetched);
-		$this->assertSame('cascStatus/summary', $fetched['name']);
+		expect($fetched)->toBeArray();
+		expect($fetched['name'])->toBe('cascStatus/summary');
 
 		$schemaEntry = ($res['handlers']['get'])('schema', []);
-		$this->assertIsArray($schemaEntry);
-		$this->assertSame('https://json-schema.org/draft/2020-12/schema', $schemaEntry['schema']['$schema']);
-		$this->assertNull(($res['handlers']['get'])('unknown', []));
+		expect($schemaEntry)->toBeArray();
+		expect($schemaEntry['schema']['$schema'])->toBe('https://json-schema.org/draft/2020-12/schema');
+		expect(($res['handlers']['get'])('unknown', []))->toBeNull();
 
 		// Verify static schema/casc.schema.yaml parses cleanly and preserves strict config/state split.
 		$schemaPath = dirname(__DIR__, 2) . '/schema/casc.schema.yaml';
-		$this->assertFileExists($schemaPath);
+		expect($schemaPath)->toBeFile();
 		$raw = file_get_contents($schemaPath);
-		$this->assertIsString($raw);
+		expect($raw)->toBeString();
 		$parsed = YamlReader::parse($raw);
-		$this->assertSame('casc', $parsed->data['plugin']);
-		$this->assertArrayHasKey('config', $parsed->data);
-		$this->assertArrayHasKey('state', $parsed->data);
-		$this->assertArrayHasKey('casc_secret_dirs', $parsed->data['config']['settings']);
-		$this->assertArrayHasKey('casc_baseline_file', $parsed->data['config']['settings']);
-		$this->assertArrayHasKey('casc_uninstall_keep_tables', $parsed->data['config']['settings']);
-		$this->assertArrayHasKey('plugin_casc_audit', $parsed->data['state']['tables']);
-		$this->assertArrayHasKey('plugin_casc_plan', $parsed->data['state']['tables']);
-	}
+		expect($parsed->data['plugin'])->toBe('casc');
+		expect($parsed->data)->toHaveKey('config');
+		expect($parsed->data)->toHaveKey('state');
+		expect($parsed->data['config']['settings'])->toHaveKey('casc_secret_dirs');
+		expect($parsed->data['config']['settings'])->toHaveKey('casc_baseline_file');
+		expect($parsed->data['config']['settings'])->toHaveKey('casc_uninstall_keep_tables');
+		expect($parsed->data['state']['tables'])->toHaveKey('plugin_casc_audit');
+		expect($parsed->data['state']['tables'])->toHaveKey('plugin_casc_plan');
+	});
 
-	public function testRealmsHooksSettingsAndSchemaMetadata(): void {
-		$this->assertCount(3, Pages::realms());
-		$this->assertArrayHasKey('abilities_register', Schema::HOOKS);
-		$this->assertArrayHasKey('doctor_register_checks', Schema::HOOKS);
-		$this->assertArrayHasKey('doctor_register_debug_info', Schema::HOOKS);
-		$this->assertArrayHasKey('api_register_resources', Schema::HOOKS);
-		$this->assertArrayHasKey('casc_describe_schema', Schema::HOOKS);
-		$this->assertArrayHasKey('plugin_casc_audit', Schema::tables());
-		$this->assertArrayHasKey('plugin_casc_plan', Schema::tables());
+it('realms hooks settings and schema metadata', function () {
+		expect(Pages::realms())->toHaveCount(3);
+		expect(Schema::HOOKS)->toHaveKey('abilities_register');
+		expect(Schema::HOOKS)->toHaveKey('doctor_register_checks');
+		expect(Schema::HOOKS)->toHaveKey('doctor_register_debug_info');
+		expect(Schema::HOOKS)->toHaveKey('api_register_resources');
+		expect(Schema::HOOKS)->toHaveKey('casc_describe_schema');
+		expect(Schema::tables())->toHaveKey('plugin_casc_audit');
+		expect(Schema::tables())->toHaveKey('plugin_casc_plan');
 
 		$settings = Settings::fromRow([
 			'casc_secret_dirs'           => '/run/secrets:/etc/cacti/secrets',
@@ -426,55 +464,7 @@ YAML);
 			'casc_uninstall_keep_tables' => 'on',
 		]);
 
-		$this->assertSame(['/run/secrets', '/etc/cacti/secrets'], $settings->secretDirs);
-		$this->assertSame('/etc/cacti/baseline.yaml', $settings->baselineFile);
-		$this->assertTrue($settings->uninstallKeepTables);
-	}
-
-	/**
-	 * Assert every plugin_doctor#54 check descriptor invariant.
-	 *
-	 * @param array<string, mixed> $check
-	 */
-	private function assertValidDoctorDescriptor(array $check): void {
-		foreach (['id', 'plugin', 'category', 'title', 'status', 'message', 'details', 'remediation'] as $key) {
-			$this->assertArrayHasKey($key, $check, 'Missing required doctor check key: ' . $key);
-		}
-
-		$this->assertIsString($check['id']);
-		$this->assertStringStartsWith('casc.', $check['id']);
-		$this->assertMatchesRegularExpression('/\A[a-z0-9_.]{1,128}\z/', $check['id']);
-		$this->assertSame('casc', $check['plugin']);
-		$this->assertSame('CasC', $check['category']);
-		$this->assertIsString($check['title']);
-		$this->assertNotSame('', trim($check['title']));
-		$this->assertLessThanOrEqual(256, strlen($check['title']));
-		$this->assertContains($check['status'], ['ok', 'warn', 'fail', 'info']);
-		$this->assertIsString($check['message']);
-		$this->assertNotSame('', trim($check['message']));
-		$this->assertLessThanOrEqual(2048, strlen($check['message']));
-		$this->assertIsArray($check['details']);
-		$this->assertLessThanOrEqual(16384, strlen(json_encode($check['details'], JSON_THROW_ON_ERROR)));
-		$this->assertIsString($check['remediation']);
-		$this->assertLessThanOrEqual(2048, strlen($check['remediation']));
-	}
-
-	private function removeTree(string $path): void {
-		foreach (scandir($path) ?: [] as $entry) {
-			if ($entry === '.' || $entry === '..') {
-				continue;
-			}
-
-			$full = $path . '/' . $entry;
-
-			if (is_link($full) || is_file($full)) {
-				@chmod($full, 0600);
-				@unlink($full);
-			} elseif (is_dir($full)) {
-				$this->removeTree($full);
-			}
-		}
-
-		@rmdir($path);
-	}
-}
+		expect($settings->secretDirs)->toBe(['/run/secrets', '/etc/cacti/secrets']);
+		expect($settings->baselineFile)->toBe('/etc/cacti/baseline.yaml');
+		expect($settings->uninstallKeepTables)->toBeTrue();
+	});

@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Unit;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\Casc\Codec\CascCodec;
 use Somethingwithproof\Casc\Codec\CodecException;
 use Somethingwithproof\Casc\Codec\XmlCodec;
@@ -40,8 +39,8 @@ use Somethingwithproof\Casc\Secret\SecretResolver;
 use Somethingwithproof\Casc\Settings;
 use Somethingwithproof\Casc\Ui\PagesRenderer;
 
-final class LifecycleAndRepositoryCoverageTest extends TestCase {
-	private const SAVED_GLOBALS = [
+if (!defined('wm_test_lifecycle_and_repository_coverage_test_SAVED_GLOBALS')) {
+	define('wm_test_lifecycle_and_repository_coverage_test_SAVED_GLOBALS', [
 		'__casc_log',
 		'__casc_options',
 		'__casc_mock',
@@ -50,20 +49,13 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		'settings',
 		'current_user',
 		'user_auth_realm_filenames',
-	];
+	]);
+}
 
-	/** @var array<string, array{exists: bool, value: mixed}> */
-	private array $savedGlobals = [];
-
-	private bool $hadSession = false;
-
-	/** @var array<array-key, mixed> */
-	private array $savedSession = [];
-
-	protected function setUp(): void {
+beforeEach(function () {
 		$this->savedGlobals = [];
 
-		foreach (self::SAVED_GLOBALS as $key) {
+		foreach (wm_test_lifecycle_and_repository_coverage_test_SAVED_GLOBALS as $key) {
 			$exists                     = array_key_exists($key, $GLOBALS);
 			$this->savedGlobals[$key]   = [
 				'exists' => $exists,
@@ -87,9 +79,9 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 			'casc_view.php'     => 103,
 		];
 		$_SESSION = ['sess_user_id' => 1];
-	}
+	});
 
-	protected function tearDown(): void {
+afterEach(function () {
 		foreach ($this->savedGlobals as $key => $snapshot) {
 			if ($snapshot['exists']) {
 				$GLOBALS[$key] = $snapshot['value'];
@@ -103,9 +95,9 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		} else {
 			unset($_SESSION);
 		}
-	}
+	});
 
-	public function testSchemaMigrateUpgradeAndUninstallPaths(): void {
+it('schema migrate upgrade and uninstall paths', function () {
 		$tablesCreated       = [];
 		$executedSql         = [];
 		$storedSchemaVersion = '0';
@@ -159,31 +151,31 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		};
 
 		$schema = new Schema(false);
-		$this->assertFalse($schema->isCurrent());
-		$this->assertTrue($schema->migrate());
-		$this->assertSame([(string) Schema::VERSION], $schemaVersionWrites);
-		$this->assertTrue($schema->isCurrent());
-		$this->assertTrue($schema->pluginEnabled());
-		$this->assertTrue($schema->hooksRegistered());
-		$this->assertSame('0.1.0', $schema->recordedPluginVersion());
+		expect($schema->isCurrent())->toBeFalse();
+		expect($schema->migrate())->toBeTrue();
+		expect($schemaVersionWrites)->toBe([(string) Schema::VERSION]);
+		expect($schema->isCurrent())->toBeTrue();
+		expect($schema->pluginEnabled())->toBeTrue();
+		expect($schema->hooksRegistered())->toBeTrue();
+		expect($schema->recordedPluginVersion())->toBe('0.1.0');
 
 		$schema->recordPluginVersion('0.1.0', 'Thomas Vincent', 'https://example.invalid');
 		$schema->untrackTables();
 		$schema->forgetVersion();
 
-		$this->assertFalse($schema->isCurrent());
-		$this->assertNotEmpty($executedSql);
+		expect($schema->isCurrent())->toBeFalse();
+		expect($executedSql)->not->toBeEmpty();
 
 		// Downgrade refusal when stored version > VERSION.
 		$GLOBALS['__casc_mock']['db_fetch_cell_prepared'] = static fn (string $sql, array $params): mixed => 99;
-		$this->assertFalse($schema->migrate());
+		expect($schema->migrate())->toBeFalse();
 
 		// Table creation failure path.
 		$GLOBALS['__casc_mock']['db_fetch_cell_prepared'] = static fn (string $sql, array $params): mixed => 0;
-		$this->assertFalse($schema->migrate());
-	}
+		expect($schema->migrate())->toBeFalse();
+	});
 
-	public function testSetupHooksLifecycleAndRealms(): void {
+it('setup hooks lifecycle and realms', function () {
 		$hooksRegistered  = [];
 		$realmsRegistered = [];
 
@@ -223,20 +215,20 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 			return true;
 		};
 
-		$this->assertTrue(casc_php_supported());
-		$this->assertTrue(casc_boot());
-		$this->assertFalse(casc_refuse_unsupported_php());
+		expect(casc_php_supported())->toBeTrue();
+		expect(casc_boot())->toBeTrue();
+		expect(casc_refuse_unsupported_php())->toBeFalse();
 
 		$version = plugin_casc_version();
-		$this->assertSame('casc', $version['name']);
+		expect($version['name'])->toBe('casc');
 
 		plugin_casc_install();
-		$this->assertTrue(plugin_casc_check_config());
-		$this->assertTrue(plugin_casc_upgrade());
+		expect(plugin_casc_check_config())->toBeTrue();
+		expect(plugin_casc_upgrade())->toBeTrue();
 
 		casc_setup_hooks();
-		$this->assertSame(Schema::HOOKS, $hooksRegistered);
-		$this->assertCount(3, $realmsRegistered);
+		expect($hooksRegistered)->toBe(Schema::HOOKS);
+		expect($realmsRegistered)->toHaveCount(3);
 
 		// Uninstall keep vs drop tables: assert distinct DB effects for each mode.
 		$uninstallCalls = [];
@@ -249,38 +241,38 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$GLOBALS['__casc_options']['casc_uninstall_keep_tables'] = 'on';
 		plugin_casc_uninstall();
 		$keepSql = array_column($uninstallCalls, 'sql');
-		$this->assertCount(1, $keepSql);
-		$this->assertStringContainsString('DELETE FROM plugin_db_changes', $keepSql[0]);
-		$this->assertStringNotContainsString('DELETE FROM settings', implode("\n", $keepSql));
+		expect($keepSql)->toHaveCount(1);
+		expect($keepSql[0])->toContain('DELETE FROM plugin_db_changes');
+		expect(implode("\n", $keepSql))->not->toContain('DELETE FROM settings');
 
 		$uninstallCalls = [];
 		$GLOBALS['__casc_options']['casc_uninstall_keep_tables'] = '';
 		plugin_casc_uninstall();
 		$dropSql = array_column($uninstallCalls, 'sql');
-		$this->assertCount(1, $dropSql);
-		$this->assertStringContainsString('DELETE FROM settings WHERE name = ?', $dropSql[0]);
-		$this->assertSame(['casc_schema_version'], $uninstallCalls[0]['params']);
-		$this->assertStringNotContainsString('plugin_db_changes', implode("\n", $dropSql));
+		expect($dropSql)->toHaveCount(1);
+		expect($dropSql[0])->toContain('DELETE FROM settings WHERE name = ?');
+		expect($uninstallCalls[0]['params'])->toBe(['casc_schema_version']);
+		expect(implode("\n", $dropSql))->not->toContain('plugin_db_changes');
 
 		// Menu, settings, nav, and 3-tier realm inheritance.
 		$GLOBALS['__casc_mock']['get_current_page'] = static fn (): string => 'settings.php';
 		casc_config_arrays();
 		casc_config_settings();
-		$this->assertArrayHasKey('casc', $GLOBALS['tabs']);
-		$this->assertArrayHasKey('casc', $GLOBALS['settings']);
+		expect($GLOBALS['tabs'])->toHaveKey('casc');
+		expect($GLOBALS['settings'])->toHaveKey('casc');
 		$nav = casc_draw_navigation_text([]);
-		$this->assertArrayHasKey('casc_admin.php:', $nav);
+		expect($nav)->toHaveKey('casc_admin.php:');
 
 		// Admin inherits operator & view realms.
 		$GLOBALS['__casc_mock']['get_current_page'] = static fn (): string => 'casc_view.php';
 		$GLOBALS['__casc_mock']['is_realm_allowed'] = static fn (int $realm): bool => $realm === 101;
-		$this->assertTrue(casc_page_allowed());
-		$this->assertTrue(casc_page_start());
+		expect(casc_page_allowed())->toBeTrue();
+		expect(casc_page_start())->toBeTrue();
 
 		// Operator inherits view realm.
 		$GLOBALS['user_auth_realm_filenames']       = ['casc_admin.php' => 101, 'casc_operator.php' => 102, 'casc_view.php' => 103];
 		$GLOBALS['__casc_mock']['is_realm_allowed'] = static fn (int $realm): bool => $realm === 102;
-		$this->assertTrue(casc_page_allowed());
+		expect(casc_page_allowed())->toBeTrue();
 
 		// Unauthenticated session defers view/operator realm; always drain static $deferred.
 		$savedPluginEnabled = $GLOBALS['__casc_mock']['api_plugin_is_enabled'] ?? null;
@@ -288,7 +280,7 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 
 		try {
 			casc_auth_alternate_realms();
-			$this->assertSame(-1, $GLOBALS['user_auth_realm_filenames']['casc_view.php']);
+			expect($GLOBALS['user_auth_realm_filenames']['casc_view.php'])->toBe(-1);
 		} finally {
 			$GLOBALS['__casc_mock']['api_plugin_is_enabled'] = static fn (): bool => false;
 			casc_auth_alternate_realms();
@@ -305,23 +297,23 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		ob_start();
 		$started = casc_page_start();
 		$out     = ob_get_clean();
-		$this->assertFalse($started);
-		$this->assertStringContainsString('not enabled', (string) $out);
+		expect($started)->toBeFalse();
+		expect((string) $out)->toContain('not enabled');
 
 		// Setup hook dispatchers.
 		$GLOBALS['__casc_mock']['api_plugin_is_enabled'] = static fn (): bool => true;
-		$this->assertCount(3, casc_doctor_register_checks(['mode' => 'list', 'plugin' => 'casc']));
-		$this->assertCount(1, casc_doctor_register_debug_info([]));
+		expect(casc_doctor_register_checks(['mode' => 'list', 'plugin' => 'casc']))->toHaveCount(3);
+		expect(casc_doctor_register_debug_info([]))->toHaveCount(1);
 		$apiResources = casc_api_register_resources([]);
-		$this->assertCount(1, $apiResources);
-		$this->assertSame('casc', $apiResources[0]['plugin']);
-		$this->assertSame('cascStatus', $apiResources[0]['collection']);
-		$this->assertSame('casc_view.php', $apiResources[0]['realm_read']);
-		$this->assertIsArray($apiResources[0]['handlers']);
-		$this->assertArrayHasKey('list', $apiResources[0]['handlers']);
-		$this->assertArrayHasKey('get', $apiResources[0]['handlers']);
+		expect($apiResources)->toHaveCount(1);
+		expect($apiResources[0]['plugin'])->toBe('casc');
+		expect($apiResources[0]['collection'])->toBe('cascStatus');
+		expect($apiResources[0]['realm_read'])->toBe('casc_view.php');
+		expect($apiResources[0]['handlers'])->toBeArray();
+		expect($apiResources[0]['handlers'])->toHaveKey('list');
+		expect($apiResources[0]['handlers'])->toHaveKey('get');
 		$liveSchema = casc_describe_schema([]);
-		$this->assertSame('https://json-schema.org/draft/2020-12/schema', $liveSchema['$schema']);
+		expect($liveSchema['$schema'])->toBe('https://json-schema.org/draft/2020-12/schema');
 
 		// Abilities hook registration & userHasViewRealm.
 		$registered = [];
@@ -336,36 +328,35 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 			}
 		};
 		casc_abilities_register($registrar);
-		$this->assertArrayHasKey('casc-get-status', $registered);
+		expect($registered)->toHaveKey('casc-get-status');
 
 		$GLOBALS['__casc_mock']['db_fetch_cell_prepared'] = static fn (): int => 5;
 		$GLOBALS['__casc_mock']['is_realm_allowed']       = static fn (int $realm, int $uid = 0): bool => $realm === 105 && $uid === 7;
-		$this->assertTrue(McpAbilities::userHasViewRealm(7));
-		$this->assertFalse(McpAbilities::userHasViewRealm(0));
+		expect(McpAbilities::userHasViewRealm(7))->toBeTrue();
+		expect(McpAbilities::userHasViewRealm(0))->toBeFalse();
 
 		// Extension hook fetch with mock DB rows scoped to the requested hook.
 		$GLOBALS['__casc_mock']['db_fetch_assoc_prepared'] = static function (string $sql, array $params): array {
 			if (($params[0] ?? null) === 'casc_register_template_compilers') {
 				return [
-					['name' => 'yaml', 'file' => 'setup.php', 'function' => PluginProviderExtensionTest::class . '::hookTemplateCompilerCallable'],
+					['name' => 'yaml', 'file' => 'setup.php', 'function' => 'Somethingwithproof\\Casc\\Tests\\Unit\\wm_test_plugin_provider_extension_test_hookTemplateCompilerCallable'],
 				];
 			}
 
 			return [];
 		};
-		$this->assertCount(1, casc_template_compilers());
-		$this->assertSame([], casc_fetch_extension_hooks('casc_register_providers'));
-	}
+		expect(casc_template_compilers())->toHaveCount(1);
+		expect(casc_fetch_extension_hooks('casc_register_providers'))->toBe([]);
+	});
 
-	public function testFailedSiteInsertDoesNotReturnAStaleId(): void {
+it('failed site insert does not return astale id', function () {
 		$GLOBALS['__casc_mock']['db_execute_prepared'] = static fn (): bool => false;
-		$this->expectException(\RuntimeException::class);
-		$this->expectExceptionMessage('Cacti database write failed.');
+		expect(static function (): void {
+			(new CactiStateRepository('/nonexistent/lib'))->saveSite(['name' => 'test-site']);
+		})->toThrow(\RuntimeException::class, 'Cacti database write failed.');
+	});
 
-		(new CactiStateRepository('/nonexistent/lib'))->saveSite(['name' => 'test-site']);
-	}
-
-	public function testFailedExternalLinkMutationsThrow(): void {
+it('failed external link mutations throw', function () {
 		$GLOBALS['__casc_mock']['db_execute_prepared'] = static fn (): bool => false;
 		$repo = new CactiStateRepository('/nonexistent/lib');
 		foreach ([fn () => $repo->saveExternalLink([]), fn () => $repo->saveExternalLink(['id' => 1]), fn () => $repo->deleteExternalLink(1)] as $write) {
@@ -373,12 +364,12 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 				$write();
 				$this->fail('External link write failure was ignored');
 			} catch (\RuntimeException $error) {
-				$this->assertSame('Cacti database write failed.', $error->getMessage());
+				expect($error->getMessage())->toBe('Cacti database write failed.');
 			}
 		}
-	}
+	});
 
-	public function testRealmDeletionStopsOnFirstFailureWithoutRetryingIndividualWrites(): void {
+it('realm deletion stops on first failure without retrying individual writes', function () {
 		$writes = [];
 		$GLOBALS['__casc_mock']['db_execute_prepared'] = static function (string $sql, array $params, bool $retry) use (&$writes): bool {
 			$writes[] = [$sql, $params, $retry];
@@ -388,30 +379,30 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 			(new CactiStateRepository('/nonexistent/lib'))->deleteExternalLink(7);
 			$this->fail('Expected realm cleanup failure');
 		} catch (\RuntimeException $error) {
-			$this->assertSame('Cacti database write failed.', $error->getMessage());
+			expect($error->getMessage())->toBe('Cacti database write failed.');
 		}
-		$this->assertSame([
+		expect($writes)->toBe([
 			['DELETE FROM external_links WHERE id = ?', [7], false],
 			['DELETE FROM user_auth_realm WHERE realm_id = ?', [10007], false],
-		], $writes);
-	}
+		]);
+	});
 
-	public function testFailedAuditAfterRollbackFailurePreservesOriginalErrors(): void {
+it('failed audit after rollback failure preserves original errors', function () {
 		$service = casc_service();
 		$doc = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  sites:\n    - name: test-site\n");
 		$plan = $service->plan($doc);
 		$GLOBALS['__casc_mock']['db_execute_prepared'] = static fn (): bool => false;
 		$GLOBALS['__casc_mock']['db_rollback_transaction'] = static fn (): bool => false;
 		$result = $service->apply($doc, $plan->planHash);
-		$this->assertFalse($result->succeeded);
-		$this->assertSame(0, $result->auditId);
-		$this->assertSame([], $result->applied);
-		$this->assertStringContainsString('database write failed', $result->errors[0]);
-		$this->assertStringContainsString('Unable to confirm rollback', $result->errors[0]);
-		$this->assertSame('Could not record the apply audit.', $result->errors[1]);
-	}
+		expect($result->succeeded)->toBeFalse();
+		expect($result->auditId)->toBe(0);
+		expect($result->applied)->toBe([]);
+		expect($result->errors[0])->toContain('database write failed');
+		expect($result->errors[0])->toContain('Unable to confirm rollback');
+		expect($result->errors[1])->toBe('Could not record the apply audit.');
+	});
 
-	public function testReplicationSkipsLoopbackAndAttemptsEveryRemoteAfterFailures(): void {
+it('replication skips loopback and attempts every remote after failures', function () {
 		$GLOBALS['__casc_mock']['db_fetch_assoc_prepared'] = static fn (): array => [
 			['id' => 2, 'dbhost' => 'localhost'], ['id' => 3, 'dbhost' => '127.0.0.1'],
 			['id' => 4, 'dbhost' => 'a'], ['id' => 5, 'dbhost' => 'b'], ['id' => 6, 'dbhost' => 'c'],
@@ -429,12 +420,12 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 			(new CactiStateRepository('/nonexistent/lib'))->triggerReplication();
 			$this->fail('Expected remote poller failures');
 		} catch (\RuntimeException $error) {
-			$this->assertSame('Replication failed for pollers 4, 5.', $error->getMessage());
+			expect($error->getMessage())->toBe('Replication failed for pollers 4, 5.');
 		}
-		$this->assertSame([4, 5, 6], $attempts);
-	}
+		expect($attempts)->toBe([4, 5, 6]);
+	});
 
-	public function testReconciliationUsesTheSameTrustedDirectoryForTemplatePreviewAndImport(): void {
+it('reconciliation uses the same trusted directory for template preview and import', function () {
 		$dir = sys_get_temp_dir() . '/casc-template-' . bin2hex(random_bytes(8));
 		mkdir($dir);
 		$manifest = ['apiVersion' => 'cacti.net/v1alpha1', 'kind' => 'CactiConfig', 'spec' => ['templates' => [['path' => 'router.xml']]]];
@@ -445,23 +436,23 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 			return true;
 		};
 		try {
-			$this->assertFalse(casc_reconcile_document($manifest, '', 'test', 'cli')['succeeded']);
-			$this->assertFalse(casc_reconcile_document($manifest, '', 'test', 'cli', $dir)['succeeded']);
+			expect(casc_reconcile_document($manifest, '', 'test', 'cli')['succeeded'])->toBeFalse();
+			expect(casc_reconcile_document($manifest, '', 'test', 'cli', $dir)['succeeded'])->toBeFalse();
 			file_put_contents($dir . '/router.xml', $xml);
 			$preview = casc_reconcile_document($manifest, '', 'test', 'cli', $dir);
-			$this->assertTrue($preview['succeeded'], $preview['message']);
+			expect($preview['succeeded'])->toBeTrue();
 			$result = casc_reconcile_document($manifest, $preview['planHash'], 'test', 'cli', $dir);
-			$this->assertTrue($result['succeeded'], implode(', ', $result['errors']));
-			$this->assertSame([$xml], $imports);
+			expect($result['succeeded'])->toBeTrue();
+			expect($imports)->toBe([$xml]);
 		} finally {
 			if (is_file($dir . '/router.xml')) {
 				unlink($dir . '/router.xml');
 			}
 			rmdir($dir);
 		}
-	}
+	});
 
-	public function testCactiStateRepositoryCrudAndTreeAndReplicationPaths(): void {
+it('cacti state repository crud and tree and replication paths', function () {
 		$sqlLog       = [];
 		$replicated   = [];
 		$cacheUpdated = [];
@@ -622,24 +613,24 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		$repo->rollback();
 
 		$repo->triggerReplication('all');
-		$this->assertSame([[2, 'all']], $replicated);
+		expect($replicated)->toBe([[2, 'all']]);
 
 		$repo->triggerPollerCacheUpdate(11);
 		$repo->triggerPollerCacheUpdate(null);
-		$this->assertSame([99], $cacheUpdated);
-		$this->assertTrue($repopulated);
+		expect($cacheUpdated)->toBe([99]);
+		expect($repopulated)->toBeTrue();
 
-		$this->assertSame(['poller_interval' => '300'], $repo->getSettings());
+		expect($repo->getSettings())->toBe(['poller_interval' => '300']);
 		$repo->setSetting('poller_interval', '60');
 		$repo->deleteSetting('poller_interval');
 
-		$this->assertCount(1, $repo->getSites());
-		$this->assertSame(42, $repo->saveSite(['name' => 'new-site']));
-		$this->assertSame(5, $repo->saveSite(['id' => 5, 'name' => 'upd-site']));
+		expect($repo->getSites())->toHaveCount(1);
+		expect($repo->saveSite(['name' => 'new-site']))->toBe(42);
+		expect($repo->saveSite(['id' => 5, 'name' => 'upd-site']))->toBe(5);
 		$repo->deleteSite(5);
 
-		$this->assertCount(1, $repo->getExternalLinks());
-		$this->assertSame(42, $repo->saveExternalLink([
+		expect($repo->getExternalLinks())->toHaveCount(1);
+		expect($repo->saveExternalLink([
 			'sortorder' => 10,
 			'enabled' => 'on',
 			'contentfile' => 'status/new.php',
@@ -647,8 +638,8 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 			'style' => 'TAB',
 			'extendedstyle' => '',
 			'refresh' => null,
-		]));
-		$this->assertSame(3, $repo->saveExternalLink([
+		]))->toBe(42);
+		expect($repo->saveExternalLink([
 			'id' => 3,
 			'sortorder' => 11,
 			'enabled' => '',
@@ -657,44 +648,44 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 			'style' => 'CONSOLE',
 			'extendedstyle' => '',
 			'refresh' => 0,
-		]));
+		]))->toBe(3);
 		$repo->deleteExternalLink(3);
-		$this->assertStringContainsString('UPDATE external_links SET', implode("\n", $sqlLog));
-		$this->assertStringContainsString('INSERT INTO external_links', implode("\n", $sqlLog));
-		$this->assertStringContainsString('DELETE FROM external_links', implode("\n", $sqlLog));
+		expect(implode("\n", $sqlLog))->toContain('UPDATE external_links SET');
+		expect(implode("\n", $sqlLog))->toContain('INSERT INTO external_links');
+		expect(implode("\n", $sqlLog))->toContain('DELETE FROM external_links');
 
-		$this->assertCount(1, $repo->getPollers());
-		$this->assertSame(42, $repo->savePoller(['name' => 'remote']));
-		$this->assertSame(2, $repo->savePoller(['id' => 2, 'name' => 'remote']));
+		expect($repo->getPollers())->toHaveCount(1);
+		expect($repo->savePoller(['name' => 'remote']))->toBe(42);
+		expect($repo->savePoller(['id' => 2, 'name' => 'remote']))->toBe(2);
 		$repo->deletePoller(2);
 
-		$this->assertCount(1, $repo->getHostTemplates());
-		$this->assertCount(1, $repo->getDataQueries());
-		$this->assertCount(1, $repo->getGraphTemplates());
-		$this->assertTrue($repo->importTemplateXml('<cacti/>', 'System Default', false));
-		$this->assertTrue($repo->importTemplatePackage('/tmp/pkg.xml.gz', 'System Default', true));
-		$this->assertSame('<cacti/>', $repo->exportTemplateXml('host_template', 1));
+		expect($repo->getHostTemplates())->toHaveCount(1);
+		expect($repo->getDataQueries())->toHaveCount(1);
+		expect($repo->getGraphTemplates())->toHaveCount(1);
+		expect($repo->importTemplateXml('<cacti/>', 'System Default', false))->toBeTrue();
+		expect($repo->importTemplatePackage('/tmp/pkg.xml.gz', 'System Default', true))->toBeTrue();
+		expect($repo->exportTemplateXml('host_template', 1))->toBe('<cacti/>');
 
 		$devices = $repo->getDevices();
-		$this->assertCount(1, $devices);
-		$this->assertSame(['Interface Stats'], $devices[0]['data_queries']);
-		$this->assertSame(11, $repo->saveDevice([
+		expect($devices)->toHaveCount(1);
+		expect($devices[0]['data_queries'])->toBe(['Interface Stats']);
+		expect($repo->saveDevice([
 			'hostname'        => '10.0.0.1',
 			'description'     => 'Core',
 			'data_queries'    => ['Interface Stats'],
 			'graph_templates' => ['Uptime'],
-		]));
-		$this->assertTrue($deviceSaved);
+		]))->toBe(11);
+		expect($deviceSaved)->toBeTrue();
 		$sqlLog = [];
-		$this->assertSame(11, $repo->saveDevice([
+		expect($repo->saveDevice([
 			'id'              => 11,
 			'hostname'        => '10.0.0.1',
 			'description'     => 'Core',
 			'data_queries'    => [],
 			'graph_templates' => [],
-		]));
-		$this->assertStringContainsString('DELETE FROM host_snmp_query WHERE host_id = ?', implode("\n", $sqlLog));
-		$this->assertStringContainsString('DELETE FROM host_graph WHERE host_id = ?', implode("\n", $sqlLog));
+		]))->toBe(11);
+		expect(implode("\n", $sqlLog))->toContain('DELETE FROM host_snmp_query WHERE host_id = ?');
+		expect(implode("\n", $sqlLog))->toContain('DELETE FROM host_graph WHERE host_id = ?');
 
 		// Unresolved association name must throw before deleting existing links.
 		$sqlLog       = [];
@@ -711,16 +702,16 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 			$threwUnknown = str_contains($e->getMessage(), 'Unknown graph template');
 		}
 
-		$this->assertTrue($threwUnknown);
-		$this->assertStringNotContainsString('DELETE FROM host_graph', implode("\n", $sqlLog));
+		expect($threwUnknown)->toBeTrue();
+		expect(implode("\n", $sqlLog))->not->toContain('DELETE FROM host_graph');
 
 		$repo->deleteDevice(11);
-		$this->assertSame(11, $deviceDel);
+		expect($deviceDel)->toBe(11);
 
 		$trees = $repo->getTrees();
-		$this->assertCount(1, $trees);
-		$this->assertSame('Edge', $trees[0]['items'][0]['header']);
-		$this->assertSame(42, $repo->saveTree([
+		expect($trees)->toHaveCount(1);
+		expect($trees[0]['items'][0]['header'])->toBe('Edge');
+		expect($repo->saveTree([
 			'name'  => 'New Tree',
 			'items' => [
 				[
@@ -733,34 +724,35 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 					],
 				],
 			],
-		]));
-		$this->assertSame(7, $repo->saveTree(['id' => 7, 'name' => 'Upd Tree', 'items' => []]));
+		]))->toBe(42);
+		expect($repo->saveTree(['id' => 7, 'name' => 'Upd Tree', 'items' => []]))->toBe(7);
 		$repo->deleteTree(7);
 
-		$this->assertCount(1, $repo->getPlugins());
+		expect($repo->getPlugins())->toHaveCount(1);
 		$repo->setPluginEnabled('doctor', true);
 		$repo->setPluginEnabled('doctor', false);
-		$this->assertSame(['install:doctor', 'enable:doctor', 'disable:doctor'], $pluginOps);
+		expect($pluginOps)->toBe(['install:doctor', 'enable:doctor', 'disable:doctor']);
 
-		$this->assertSame(42, $repo->recordAudit(['actor' => 'admin', 'plan_hash' => str_repeat('a', 64)]));
-		$this->assertCount(1, $repo->getRecentAudits(10));
+		expect($repo->recordAudit(['actor' => 'admin', 'plan_hash' => str_repeat('a', 64)]))->toBe(42);
+		expect($repo->getRecentAudits(10))->toHaveCount(1);
 		$repo->recordPlan(str_repeat('b', 64), 'admin', str_repeat('c', 64), 3, time());
 		$latestPlan = $repo->getLatestPlan();
-		$this->assertNotNull($latestPlan);
-		$this->assertSame(3, $latestPlan['action_count']);
+		expect($latestPlan)->not->toBeNull();
+		expect($latestPlan['action_count'])->toBe(3);
 
 		// Deleting primary poller id=1 must throw.
-		$this->expectException(\RuntimeException::class);
-		$repo->deletePoller(1);
-	}
+		expect(static function () use ($repo): void {
+			$repo->deletePoller(1);
+		})->toThrow(\RuntimeException::class);
+	});
 
-	public function testPagesRendererLogSettingsAndCodecEdgeCases(): void {
+it('pages renderer log settings and codec edge cases', function () {
 		Log::info('info msg');
 		Log::warning('warn msg');
 		Log::error('err msg');
-		$this->assertCount(3, $GLOBALS['__casc_log']);
+		expect($GLOBALS['__casc_log'])->toHaveCount(3);
 
-		$this->assertArrayHasKey('casc_secret_dirs', Settings::form());
+		expect(Settings::form())->toHaveKey('casc_secret_dirs');
 
 		$provider = new PluginProviderDescriptor(
 			'demo',
@@ -772,15 +764,15 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		);
 
 		$htmlEmpty = PagesRenderer::renderAuditAndProviders([], [], []);
-		$this->assertStringContainsString('No CasC audit entries', $htmlEmpty);
+		expect($htmlEmpty)->toContain('No CasC audit entries');
 
 		$htmlFull = PagesRenderer::renderAuditAndProviders(
 			[['occurred_at' => 1700000000, 'actor' => 'admin', 'source' => 'cli', 'action' => 'apply', 'status' => 'succeeded', 'plan_hash' => str_repeat('a', 64), 'created_count' => 1, 'updated_count' => 2, 'deleted_count' => 0]],
 			[$provider],
 			[['slug' => 'bad', 'phase' => 'register', 'reason' => 'boom']]
 		);
-		$this->assertStringContainsString('demo', $htmlFull);
-		$this->assertStringContainsString('Isolated Provider Faults', $htmlFull);
+		expect($htmlFull)->toContain('demo');
+		expect($htmlFull)->toContain('Isolated Provider Faults');
 
 		$plan = new Plan(
 			str_repeat('a', 64),
@@ -789,28 +781,29 @@ final class LifecycleAndRepositoryCoverageTest extends TestCase {
 		);
 
 		$preview = PagesRenderer::renderPlanPreview($plan, ['Minor error'], true);
-		$this->assertStringContainsString('Apply Planned Changes', $preview);
-		$this->assertStringContainsString('Minor error', $preview);
-		$this->assertSame('', PagesRenderer::renderPlanPreview(null, [], false));
+		expect($preview)->toContain('Apply Planned Changes');
+		expect($preview)->toContain('Minor error');
+		expect(PagesRenderer::renderPlanPreview(null, [], false))->toBe('');
 
 		// Stream reading and format detection.
 		$stream = fopen('php://memory', 'r+');
-		$this->assertIsResource($stream);
+		expect($stream)->toBeResource();
 		fwrite($stream, "<cacti-casc/>");
 		rewind($stream);
-		$this->assertSame('<cacti-casc/>', CascCodec::readStream($stream));
+		expect(CascCodec::readStream($stream))->toBe('<cacti-casc/>');
 		fclose($stream);
 
-		$this->assertSame(CascCodec::XML, CascCodec::detectFormatFromContent('  <cacti-casc/>'));
-		$this->assertSame(CascCodec::YAML, CascCodec::detectFormatFromContent('apiVersion: cacti.net/v1alpha1'));
-		$this->assertSame(CascCodec::XML, CascCodec::detectFormatFromPath('manifest.XML'));
+		expect(CascCodec::detectFormatFromContent('  <cacti-casc/>'))->toBe(CascCodec::XML);
+		expect(CascCodec::detectFormatFromContent('apiVersion: cacti.net/v1alpha1'))->toBe(CascCodec::YAML);
+		expect(CascCodec::detectFormatFromPath('manifest.XML'))->toBe(CascCodec::XML);
 
 		// XmlCodec and YamlWriter error guards.
-		$this->expectException(CodecException::class);
-		YamlWriter::write([]);
-	}
+		expect(static function (): void {
+			YamlWriter::write([]);
+		})->toThrow(CodecException::class);
+	});
 
-	public function testInMemoryUpdateAndPruneAcrossAllCoreProviders(): void {
+it('in memory update and prune across all core providers', function () {
 		$repo = new InMemoryStateRepository();
 		$repo->settings = [
 			'poller_interval' => '300',
@@ -889,22 +882,21 @@ YAML;
 		$doc  = CascCodec::parse(CascCodec::YAML, $yaml);
 		$opts = ['prune' => ['settings', 'devices', 'trees']];
 		$plan = $service->plan($doc, $opts);
-		$this->assertFalse($plan->hasErrors(), $plan->formatText());
-		$this->assertGreaterThan(0, $plan->counts()['update']);
-		$this->assertSame(3, $plan->counts()['delete']);
+		expect($plan->hasErrors())->toBeFalse();
+		expect($plan->counts()['update'])->toBeGreaterThan(0);
+		expect($plan->counts()['delete'])->toBe(3);
 
 		$apply = $service->apply($doc, $plan->planHash, 'admin', 'cli', $opts);
-		$this->assertTrue($apply->succeeded, implode('; ', $apply->errors));
-		$this->assertArrayNotHasKey('cron_interval', $repo->settings);
-		$this->assertCount(1, $repo->devices);
-		$this->assertCount(1, $repo->trees);
-		$this->assertSame(0, $repo->plugins['doctor']['status']);
-		$this->assertSame(1, $apply->toArray()['auditId']);
+		expect($apply->succeeded)->toBeTrue();
+		expect($repo->settings)->not->toHaveKey('cron_interval');
+		expect($repo->devices)->toHaveCount(1);
+		expect($repo->trees)->toHaveCount(1);
+		expect($repo->plugins['doctor']['status'])->toBe(0);
+		expect($apply->toArray()['auditId'])->toBe(1);
 
 		// Re-applying with clean plan hits noop path.
 		$noopPlan  = $service->plan($doc, $opts);
 		$noopApply = $service->apply($doc, $noopPlan->planHash, 'admin', 'cli', $opts);
-		$this->assertTrue($noopApply->succeeded);
-		$this->assertSame([], $noopApply->applied);
-	}
-}
+		expect($noopApply->succeeded)->toBeTrue();
+		expect($noopApply->applied)->toBe([]);
+	});

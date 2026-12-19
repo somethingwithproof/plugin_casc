@@ -21,8 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Unit;
 
-use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\Casc\Codec\CascCodec;
 use Somethingwithproof\Casc\Codec\CodecException;
 use Somethingwithproof\Casc\Codec\XmlCodec;
@@ -30,8 +28,20 @@ use Somethingwithproof\Casc\Codec\YamlReader;
 use Somethingwithproof\Casc\Codec\YamlWriter;
 use Somethingwithproof\Casc\Model\CascDocument;
 
-final class CodecRoundTripTest extends TestCase {
-	public function testYamlToIrToXmlToIrToYamlCanonicalEquivalence(): void {
+function wm_test_codec_round_trip_test_unsupportedNumbers() {
+		foreach (['yaml', 'xml'] as $format) {
+			yield "$format below resolution" => [$format, 1e-13];
+			yield "$format excess precision" => [$format, 1.23456789012345];
+			yield "$format excess magnitude" => [$format, 1e15];
+			yield "$format non-finite" => [$format, INF];
+
+			if (PHP_INT_SIZE >= 8) {
+				yield "$format long integer" => [$format, PHP_INT_MAX];
+			}
+		}
+	}
+
+it('yaml to ir to xml to ir to yaml canonical equivalence', function () {
 		$doc = new CascDocument(
 			CascDocument::API_VERSION,
 			CascDocument::KIND,
@@ -128,13 +138,13 @@ final class CodecRoundTripTest extends TestCase {
 		$yaml2 = CascCodec::write(CascCodec::YAML, $ir2);
 		$xml2  = CascCodec::write(CascCodec::XML, $ir2);
 
-		$this->assertSame($doc->toCanonicalArray(), $ir1->toCanonicalArray());
-		$this->assertSame($ir1->toCanonicalArray(), $ir2->toCanonicalArray());
-		$this->assertSame($yaml1, $yaml2);
-		$this->assertSame($xml1, $xml2);
-	}
+		expect($ir1->toCanonicalArray())->toBe($doc->toCanonicalArray());
+		expect($ir2->toCanonicalArray())->toBe($ir1->toCanonicalArray());
+		expect($yaml2)->toBe($yaml1);
+		expect($xml2)->toBe($xml1);
+	});
 
-	public function testJsonFormYamlFallbackDecodesToSameCanonicalIr(): void {
+it('json form yaml fallback decodes to same canonical ir', function () {
 		$jsonYaml = json_encode([
 			'apiVersion' => CascDocument::API_VERSION,
 			'kind'       => CascDocument::KIND,
@@ -150,27 +160,27 @@ final class CodecRoundTripTest extends TestCase {
 		$blockYaml   = CascCodec::write(CascCodec::YAML, $docFromJson);
 		$docFromYaml = CascCodec::parse(CascCodec::YAML, $blockYaml);
 
-		$this->assertSame($docFromJson->toCanonicalArray(), $docFromYaml->toCanonicalArray());
-	}
+		expect($docFromYaml->toCanonicalArray())->toBe($docFromJson->toCanonicalArray());
+	});
 
-	public function testYamlWriterEscapesC1NelAndNonCharactersAndRoundTrips(): void {
+it('yaml writer escapes c1 nel and non characters and round trips', function () {
 		$valueWithControls = "hello\xC2\x85world\xC2\x9F\x7F\xE2\x80\xA8line\xE2\x80\xA9para\xEF\xBB\xBFbom\xEF\xBF\xBE\xEF\xBF\xBF";
 		$yaml              = YamlWriter::write(['msg' => $valueWithControls]);
 
-		$this->assertStringContainsString('\\u0085', $yaml);
-		$this->assertStringContainsString('\\u009F', $yaml);
-		$this->assertStringContainsString('\\u007F', $yaml);
-		$this->assertStringContainsString('\\u2028', $yaml);
-		$this->assertStringContainsString('\\u2029', $yaml);
-		$this->assertStringContainsString('\\uFEFF', $yaml);
-		$this->assertStringContainsString('\\uFFFE', $yaml);
-		$this->assertStringContainsString('\\uFFFF', $yaml);
+		expect($yaml)->toContain('\\u0085');
+		expect($yaml)->toContain('\\u009F');
+		expect($yaml)->toContain('\\u007F');
+		expect($yaml)->toContain('\\u2028');
+		expect($yaml)->toContain('\\u2029');
+		expect($yaml)->toContain('\\uFEFF');
+		expect($yaml)->toContain('\\uFFFE');
+		expect($yaml)->toContain('\\uFFFF');
 
 		$parsed = YamlReader::parse($yaml);
-		$this->assertSame($valueWithControls, $parsed->data['msg']);
-	}
+		expect($parsed->data['msg'])->toBe($valueWithControls);
+	});
 
-	public function testLiteralBlocksAndAmbiguousQuotedStringsRoundTrip(): void {
+it('literal blocks and ambiguous quoted strings round trip', function () {
 		$yaml = <<<'YAML'
 ---
 apiVersion: cacti.net/v1alpha1
@@ -189,54 +199,39 @@ spec:
 YAML;
 
 		$doc = CascCodec::parse(CascCodec::YAML, $yaml);
-		$this->assertSame('yes', $doc->metadata['name']);
-		$this->assertSame("first line\nsecond line", $doc->metadata['note']);
-		$this->assertSame('007', $doc->spec['sites'][0]['name']);
-		$this->assertSame("alpha\nbeta\n", $doc->spec['sites'][0]['notes']);
+		expect($doc->metadata['name'])->toBe('yes');
+		expect($doc->metadata['note'])->toBe("first line\nsecond line");
+		expect($doc->spec['sites'][0]['name'])->toBe('007');
+		expect($doc->spec['sites'][0]['notes'])->toBe("alpha\nbeta\n");
 
 		$xml       = CascCodec::write(CascCodec::XML, $doc);
 		$reparsed  = CascCodec::parse(CascCodec::XML, $xml);
-		$this->assertSame($doc->toCanonicalArray(), $reparsed->toCanonicalArray());
-	}
+		expect($reparsed->toCanonicalArray())->toBe($doc->toCanonicalArray());
+	});
 
-	public function testSmallDecimalsRoundTripThroughBothManifestFormats(): void {
+it('small decimals round trip through both manifest formats', function () {
 		$spec = ['thresholds' => [1e-12, -1.5e-10, 0.0, 1.0, 0.123456789012, 999999999999999.0, 12, -12]];
 		$yaml = YamlWriter::write(['spec' => $spec]);
 		$xml  = XmlCodec::write(['spec' => $spec]);
 
-		$this->assertSame($spec, YamlReader::parse($yaml)->data['spec']);
-		$this->assertSame($spec, XmlCodec::parse($xml)->data['spec']);
-	}
+		expect(YamlReader::parse($yaml)->data['spec'])->toBe($spec);
+		expect(XmlCodec::parse($xml)->data['spec'])->toBe($spec);
+	});
 
-	public static function unsupportedNumbers(): iterable {
-		foreach (['yaml', 'xml'] as $format) {
-			yield "$format below resolution" => [$format, 1e-13];
-			yield "$format excess precision" => [$format, 1.23456789012345];
-			yield "$format excess magnitude" => [$format, 1e15];
-			yield "$format non-finite" => [$format, INF];
-
-			if (PHP_INT_SIZE >= 8) {
-				yield "$format long integer" => [$format, PHP_INT_MAX];
-			}
-		}
-	}
-
-	#[DataProvider('unsupportedNumbers')]
-	public function testRejectsNumbersThatCannotRoundTrip(string $format, int|float $number): void {
+it('rejects numbers that cannot round trip', function (string $format, int|float $number) {
 		$data = ['spec' => ['threshold' => $number]];
-		$this->expectException(CodecException::class);
+		expect(static function () use ($format, $data): void {
+			if ($format === 'yaml') {
+				YamlWriter::write($data);
+			} else {
+				XmlCodec::write($data);
+			}
+		})->toThrow(CodecException::class);
+	})->with(wm_test_codec_round_trip_test_unsupportedNumbers());
 
-		if ($format === 'yaml') {
-			YamlWriter::write($data);
-		} else {
-			XmlCodec::write($data);
-		}
-	}
-
-	public function testXmlEnvelopeHasCanonicalRootAttributes(): void {
+it('xml envelope has canonical root attributes', function () {
 		$doc = new CascDocument(CascDocument::API_VERSION, CascDocument::KIND, ['name' => 'demo'], []);
 		$xml = XmlCodec::write($doc->toCanonicalArray());
 
-		$this->assertStringContainsString('<cacti-casc apiVersion="cacti.net/v1alpha1" kind="CactiConfig">', $xml);
-	}
-}
+		expect($xml)->toContain('<cacti-casc apiVersion="cacti.net/v1alpha1" kind="CactiConfig">');
+	});
