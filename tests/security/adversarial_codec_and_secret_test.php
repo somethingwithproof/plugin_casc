@@ -41,8 +41,7 @@ function wm_test_adversarial_codec_and_secret_test_removeTree(string $path) {
 			$full = $path . '/' . $entry;
 
 			if (is_link($full) || is_file($full)) {
-				@chmod($full, 0600);
-				@unlink($full);
+				unlink($full);
 			} elseif (is_dir($full)) {
 				wm_test_adversarial_codec_and_secret_test_removeTree($full);
 			}

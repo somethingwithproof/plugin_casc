@@ -52,6 +52,10 @@ if (!defined('wm_test_lifecycle_and_repository_coverage_test_SAVED_GLOBALS')) {
 	]);
 }
 
+function casc_lifecycle_template_compiler(array $compilers): callable {
+	return static fn (string $yaml, array $ctx): string => '<cacti/>';
+}
+
 beforeEach(function () {
 		$this->savedGlobals = [];
 
@@ -339,7 +343,7 @@ it('setup hooks lifecycle and realms', function () {
 		$GLOBALS['__casc_mock']['db_fetch_assoc_prepared'] = static function (string $sql, array $params): array {
 			if (($params[0] ?? null) === 'casc_register_template_compilers') {
 				return [
-					['name' => 'yaml', 'file' => 'setup.php', 'function' => 'Somethingwithproof\\Casc\\Tests\\Unit\\wm_test_plugin_provider_extension_test_hookTemplateCompilerCallable'],
+					['name' => 'yaml', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\\casc_lifecycle_template_compiler'],
 				];
 			}
 
