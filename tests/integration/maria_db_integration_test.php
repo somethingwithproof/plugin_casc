@@ -21,21 +21,19 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Integration;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\Casc\Codec\CascCodec;
 use Somethingwithproof\Casc\Metrics\CascMetricsCollector;
 use Somethingwithproof\Casc\Pages;
 use Somethingwithproof\Casc\Schema;
 use Somethingwithproof\Casc\Settings;
 
-final class MariaDbIntegrationTest extends TestCase {
-	public function testSchemaHooksRealmsAndEndToEndPlanApply(): void {
+it('schema hooks realms and end to end plan apply', function () {
 		$schema = new Schema(false);
-		$this->assertTrue($schema->isCurrent());
-		$this->assertTrue($schema->hooksRegistered());
+		expect($schema->isCurrent())->toBeTrue();
+		expect($schema->hooksRegistered())->toBeTrue();
 
 		$realmCount = (int) db_fetch_cell_prepared('SELECT COUNT(*) FROM plugin_realms WHERE plugin = ?', ['casc']);
-		$this->assertSame(count(Pages::realms()), $realmCount);
+		expect($realmCount)->toBe(count(Pages::realms()));
 
 		$service = casc_service();
 
@@ -44,7 +42,7 @@ final class MariaDbIntegrationTest extends TestCase {
 		$xml  = $service->export(CascCodec::XML);
 		$docY = CascCodec::parse(CascCodec::YAML, $yaml);
 		$docX = CascCodec::parse(CascCodec::XML, $xml);
-		$this->assertSame($docY->toCanonicalArray(), $docX->toCanonicalArray());
+		expect($docX->toCanonicalArray())->toBe($docY->toCanonicalArray());
 
 		// Apply a new site, declarative setting, and graph tree against live MariaDB.
 		$manifest = <<<'YAML'
@@ -75,22 +73,22 @@ YAML;
 		$doc  = CascCodec::parse(CascCodec::YAML, $manifest);
 		$plan = $service->plan($doc, [], 'ci', true);
 
-		$this->assertFalse($plan->hasErrors());
-		$this->assertTrue($plan->hasChanges());
+		expect($plan->hasErrors())->toBeFalse();
+		expect($plan->hasChanges())->toBeTrue();
 
 		$apply = $service->apply($doc, $plan->planHash, 'ci', 'cli');
-		$this->assertTrue($apply->succeeded, implode('; ', $apply->errors));
-		$this->assertGreaterThan(0, $apply->auditId);
+		expect($apply->succeeded)->toBeTrue();
+		expect($apply->auditId)->toBeGreaterThan(0);
 
 		// Confirm persisted rows in MariaDB.
 		$siteCount = (int) db_fetch_cell_prepared('SELECT COUNT(*) FROM sites WHERE name = ?', ['ci-site-1']);
 		$treeCount = (int) db_fetch_cell_prepared('SELECT COUNT(*) FROM graph_tree WHERE name = ?', ['CI Managed Tree']);
-		$this->assertSame(1, $siteCount);
-		$this->assertSame(1, $treeCount);
+		expect($siteCount)->toBe(1);
+		expect($treeCount)->toBe(1);
 
 		// Re-plan must now report zero changes.
 		$planAfter = $service->plan($doc, [], 'ci', false);
-		$this->assertFalse($planAfter->hasChanges());
+		expect($planAfter->hasChanges())->toBeFalse();
 
 		// Script-server telemetry collector reports live persisted plan/apply metrics.
 		$collector = new CascMetricsCollector(
@@ -98,30 +96,27 @@ YAML;
 			static fn (): Settings => casc_settings()
 		);
 		$metrics = $collector->collect();
-		$this->assertSame(0, $metrics['providers_registered']);
-		$this->assertSame(0, $metrics['drift_items']);
-		$this->assertSame(count($plan->actions), (int) $metrics['last_plan_actions']);
-		$this->assertIsInt($metrics['last_apply_ms']);
-		$this->assertGreaterThanOrEqual(0, $metrics['last_apply_ms']);
-		$this->assertSame(0, $metrics['validation_errors']);
-		$this->assertSame(0, $metrics['secret_dirs_configured']);
+		expect($metrics['providers_registered'])->toBe(0);
+		expect($metrics['drift_items'])->toBe(0);
+		expect((int) $metrics['last_plan_actions'])->toBe(count($plan->actions));
+		expect($metrics['last_apply_ms'])->toBeInt();
+		expect($metrics['last_apply_ms'])->toBeGreaterThanOrEqual(0);
+		expect($metrics['validation_errors'])->toBe(0);
+		expect($metrics['secret_dirs_configured'])->toBe(0);
 
 		$formatted = CascMetricsCollector::format($metrics);
-		$this->assertMatchesRegularExpression(
-			'/^providers_registered:\d+ drift_items:\d+ last_plan_actions:\d+ last_apply_ms:\d+ validation_errors:\d+ secret_dirs_configured:\d+$/',
-			$formatted
-		);
-	}
+		expect($formatted)->toMatch('/^providers_registered:\d+ drift_items:\d+ last_plan_actions:\d+ last_apply_ms:\d+ validation_errors:\d+ secret_dirs_configured:\d+$/');
+	});
 
-	public function testPruningExternalLinksRemovesOnlyTheirUserAndGroupGrants(): void {
+it('pruning external links removes only their user and group grants', function () {
 		$service = casc_service();
 		$doc = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: casc-keep.php\n      title: Keep\n      style: CONSOLE\n    - contentFile: casc-delete.php\n      title: Delete\n      style: CONSOLE\n");
 		$result = $service->apply($doc, $service->plan($doc)->planHash);
-		$this->assertTrue($result->succeeded, implode(', ', $result->errors));
+		expect($result->succeeded)->toBeTrue();
 		$ids = [];
 		foreach (['casc-keep.php', 'casc-delete.php'] as $link) {
 			$id = (int) db_fetch_cell_prepared('SELECT id FROM external_links WHERE contentfile = ?', [$link]);
-			$this->assertGreaterThan(0, $id);
+			expect($id)->toBeGreaterThan(0);
 			$ids[] = $id;
 			db_execute_prepared('INSERT INTO user_auth_realm (realm_id, user_id) VALUES (?, ?)', [$id + 10000, 1]);
 			db_execute_prepared('INSERT INTO user_auth_group_realm (realm_id, group_id) VALUES (?, ?)', [$id + 10000, 1]);
@@ -129,10 +124,9 @@ YAML;
 		$keep = CascCodec::parse(CascCodec::YAML, "apiVersion: cacti.net/v1alpha1\nkind: CactiConfig\nspec:\n  external_links:\n    - contentFile: casc-keep.php\n      title: Keep\n      style: CONSOLE\n");
 		$options = ['prune' => ['external_links']];
 		$result = $service->apply($keep, $service->plan($keep, $options)->planHash, 'ci', 'cli', $options);
-		$this->assertTrue($result->succeeded, implode(', ', $result->errors));
+		expect($result->succeeded)->toBeTrue();
 		foreach (['user_auth_realm', 'user_auth_group_realm'] as $table) {
-			$this->assertSame(1, (int) db_fetch_cell_prepared("SELECT COUNT(*) FROM $table WHERE realm_id = ?", [$ids[0] + 10000]));
-			$this->assertSame(0, (int) db_fetch_cell_prepared("SELECT COUNT(*) FROM $table WHERE realm_id = ?", [$ids[1] + 10000]));
+			expect((int) db_fetch_cell_prepared("SELECT COUNT(*) FROM $table WHERE realm_id = ?", [$ids[0] + 10000]))->toBe(1);
+			expect((int) db_fetch_cell_prepared("SELECT COUNT(*) FROM $table WHERE realm_id = ?", [$ids[1] + 10000]))->toBe(0);
 		}
-	}
-}
+	});

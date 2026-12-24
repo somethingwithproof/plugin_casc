@@ -21,43 +21,12 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Quality;
 
-use PHPUnit\Framework\TestCase;
-
 /**
  * AST/token-based gate verifying 100% PHPDoc coverage across all production
  * PHP files (named classes, interfaces, traits, enums, functions, and methods).
  */
-final class PhpDocCoverageTest extends TestCase {
-	public function testAllProductionSymbolsHaveCompletePhpDoc(): void {
-		$root  = dirname(__DIR__, 2);
-		$files = $this->productionFiles($root);
 
-		$this->assertNotEmpty($files, 'Expected production PHP files to inspect');
-
-		$missing = [];
-
-		foreach ($files as $file) {
-			$relative = ltrim(str_replace($root, '', $file), '/');
-			$code     = file_get_contents($file);
-
-			if ($code === false) {
-				$missing[] = $relative . ': unable to read file';
-
-				continue;
-			}
-
-			foreach ($this->inspectFile($code, $relative) as $violation) {
-				$missing[] = $violation;
-			}
-		}
-
-		$this->assertSame([], $missing, "Missing or incomplete PHPDoc blocks:\n" . implode("\n", $missing));
-	}
-
-	/**
-	 * @return list<string>
-	 */
-	private function productionFiles(string $root): array {
+function wm_test_php_doc_coverage_test_productionFiles(string $root) {
 		$files = [];
 
 		foreach (['setup.php', 'casc_admin.php', 'casc_operator.php', 'casc_view.php', 'index.php', 'cli/casc.php', 'include/autoload.php', 'scripts/ss_casc_stats.php'] as $entry) {
@@ -83,10 +52,7 @@ final class PhpDocCoverageTest extends TestCase {
 		return $files;
 	}
 
-	/**
-	 * @return list<string>
-	 */
-	private function inspectFile(string $code, string $relative): array {
+function wm_test_php_doc_coverage_test_inspectFile(string $code, string $relative) {
 		$tokens     = token_get_all($code);
 		$count      = count($tokens);
 		$violations = [];
@@ -101,17 +67,17 @@ final class PhpDocCoverageTest extends TestCase {
 			$id = $token[0];
 
 			if (in_array($id, [T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM], true)) {
-				if ($id === T_CLASS && $this->isAnonymousClass($tokens, $i)) {
+				if ($id === T_CLASS && wm_test_php_doc_coverage_test_isAnonymousClass($tokens, $i)) {
 					continue;
 				}
 
-				$name = $this->nextIdentifier($tokens, $i + 1);
+				$name = wm_test_php_doc_coverage_test_nextIdentifier($tokens, $i + 1);
 
 				if ($name === null) {
 					continue;
 				}
 
-				$doc = $this->precedingDocComment($tokens, $i);
+				$doc = wm_test_php_doc_coverage_test_precedingDocComment($tokens, $i);
 
 				if ($doc === null) {
 					$violations[] = sprintf('%s:%d missing PHPDoc on %s %s', $relative, $token[2], strtolower($token[1]), $name);
@@ -121,14 +87,14 @@ final class PhpDocCoverageTest extends TestCase {
 			}
 
 			if ($id === T_FUNCTION) {
-				$name = $this->functionName($tokens, $i + 1);
+				$name = wm_test_php_doc_coverage_test_functionName($tokens, $i + 1);
 
 				if ($name === null) {
 					// Anonymous closure.
 					continue;
 				}
 
-				$doc = $this->precedingDocComment($tokens, $i);
+				$doc = wm_test_php_doc_coverage_test_precedingDocComment($tokens, $i);
 
 				if ($doc === null) {
 					$violations[] = sprintf('%s:%d missing PHPDoc on function/method %s()', $relative, $token[2], $name);
@@ -136,7 +102,7 @@ final class PhpDocCoverageTest extends TestCase {
 					continue;
 				}
 
-				$params = $this->extractParameterNames($tokens, $i + 1);
+				$params = wm_test_php_doc_coverage_test_extractParameterNames($tokens, $i + 1);
 
 				foreach ($params as $paramName) {
 					if (preg_match('/@param\b[^\n]*\$' . preg_quote($paramName, '/') . '\b/', $doc) !== 1) {
@@ -144,7 +110,7 @@ final class PhpDocCoverageTest extends TestCase {
 					}
 				}
 
-				if ($name !== '__construct' && $this->hasNonVoidReturnOrNoVoidHint($tokens, $i + 1)) {
+				if ($name !== '__construct' && wm_test_php_doc_coverage_test_hasNonVoidReturnOrNoVoidHint($tokens, $i + 1)) {
 					if (preg_match('/@return\b/', $doc) !== 1) {
 						$violations[] = sprintf('%s:%d missing @return on %s()', $relative, $token[2], $name);
 					}
@@ -155,10 +121,7 @@ final class PhpDocCoverageTest extends TestCase {
 		return $violations;
 	}
 
-	/**
-	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
-	 */
-	private function isAnonymousClass(array $tokens, int $classIndex): bool {
+function wm_test_php_doc_coverage_test_isAnonymousClass(array $tokens, int $classIndex) {
 		for ($j = $classIndex - 1; $j >= 0; $j--) {
 			$t = $tokens[$j];
 
@@ -172,10 +135,7 @@ final class PhpDocCoverageTest extends TestCase {
 		return false;
 	}
 
-	/**
-	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
-	 */
-	private function nextIdentifier(array $tokens, int $start): ?string {
+function wm_test_php_doc_coverage_test_nextIdentifier(array $tokens, int $start) {
 		$count = count($tokens);
 
 		for ($j = $start; $j < $count; $j++) {
@@ -195,10 +155,7 @@ final class PhpDocCoverageTest extends TestCase {
 		return null;
 	}
 
-	/**
-	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
-	 */
-	private function functionName(array $tokens, int $start): ?string {
+function wm_test_php_doc_coverage_test_functionName(array $tokens, int $start) {
 		$count = count($tokens);
 
 		for ($j = $start; $j < $count; $j++) {
@@ -222,10 +179,7 @@ final class PhpDocCoverageTest extends TestCase {
 		return null;
 	}
 
-	/**
-	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
-	 */
-	private function precedingDocComment(array $tokens, int $declIndex): ?string {
+function wm_test_php_doc_coverage_test_precedingDocComment(array $tokens, int $declIndex) {
 		$modifiers = [
 			T_WHITESPACE,
 			T_PUBLIC,
@@ -272,11 +226,7 @@ final class PhpDocCoverageTest extends TestCase {
 		return null;
 	}
 
-	/**
-	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
-	 * @return list<string>
-	 */
-	private function extractParameterNames(array $tokens, int $start): array {
+function wm_test_php_doc_coverage_test_extractParameterNames(array $tokens, int $start) {
 		$count  = count($tokens);
 		$params = [];
 		$depth  = 0;
@@ -310,10 +260,7 @@ final class PhpDocCoverageTest extends TestCase {
 		return $params;
 	}
 
-	/**
-	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
-	 */
-	private function hasNonVoidReturnOrNoVoidHint(array $tokens, int $start): bool {
+function wm_test_php_doc_coverage_test_hasNonVoidReturnOrNoVoidHint(array $tokens, int $start) {
 		$count = count($tokens);
 		$depth = 0;
 		$found = false;
@@ -369,4 +316,29 @@ final class PhpDocCoverageTest extends TestCase {
 
 		return true;
 	}
-}
+
+it('all production symbols have complete php doc', function () {
+		$root  = dirname(__DIR__, 2);
+		$files = wm_test_php_doc_coverage_test_productionFiles($root);
+
+		expect($files)->not->toBeEmpty();
+
+		$missing = [];
+
+		foreach ($files as $file) {
+			$relative = ltrim(str_replace($root, '', $file), '/');
+			$code     = file_get_contents($file);
+
+			if ($code === false) {
+				$missing[] = $relative . ': unable to read file';
+
+				continue;
+			}
+
+			foreach (wm_test_php_doc_coverage_test_inspectFile($code, $relative) as $violation) {
+				$missing[] = $violation;
+			}
+		}
+
+		expect($missing)->toBe([], "Missing or incomplete PHPDoc blocks:\n" . implode("\n", $missing));
+	});

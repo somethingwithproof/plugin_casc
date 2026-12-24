@@ -21,15 +21,13 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Unit;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\Casc\Codec\CascCodec;
 use Somethingwithproof\Casc\Engine\CascService;
 use Somethingwithproof\Casc\Model\CrossParameterValidator;
 use Somethingwithproof\Casc\Repository\InMemoryStateRepository;
 use Somethingwithproof\Casc\Secret\SecretResolver;
 
-final class CrossParameterValidatorTest extends TestCase {
-	private function makeService(?InMemoryStateRepository $repo = null): CascService {
+function wm_test_cross_parameter_validator_test_makeService(?InMemoryStateRepository $repo = null) {
 		$secrets = new SecretResolver([], static fn (string $k): string|false => match ($k) {
 			'SNMP_COMM' => 'public_ro',
 			'SNMP_AUTH' => 'authpass123',
@@ -40,11 +38,11 @@ final class CrossParameterValidatorTest extends TestCase {
 		return new CascService($repo ?? new InMemoryStateRepository(), $secrets);
 	}
 
-	public function testValidSnmpV2AndV3AuthPrivAndLiveReferencesPassValidateAndPlan(): void {
+it('valid snmp v2 and v3 auth priv and live references pass validate and plan', function () {
 		$repo = new InMemoryStateRepository();
 		$repo->saveSite(['name' => 'existing-site', 'city' => 'Denver']);
 
-		$service = $this->makeService($repo);
+		$service = wm_test_cross_parameter_validator_test_makeService($repo);
 		$yaml    = <<<'YAML'
 apiVersion: cacti.net/v1alpha1
 kind: CactiConfig
@@ -84,14 +82,14 @@ YAML;
 
 		$doc = CascCodec::parse(CascCodec::YAML, $yaml);
 
-		$this->assertSame([], $service->validate($doc));
+		expect($service->validate($doc))->toBe([]);
 		$plan = $service->plan($doc);
-		$this->assertFalse($plan->hasErrors(), $plan->formatText());
-		$this->assertSame(5, $plan->counts()['create']);
-	}
+		expect($plan->hasErrors())->toBeFalse();
+		expect($plan->counts()['create'])->toBe(5);
+	});
 
-	public function testSnmpV3RequiresUsernameAndRejectsCommunity(): void {
-		$service = $this->makeService();
+it('snmp v3 requires username and rejects community', function () {
+		$service = wm_test_cross_parameter_validator_test_makeService();
 		$yaml    = <<<'YAML'
 apiVersion: cacti.net/v1alpha1
 kind: CactiConfig
@@ -107,18 +105,18 @@ YAML;
 		$doc    = CascCodec::parse(CascCodec::YAML, $yaml);
 		$errors = $service->validate($doc);
 
-		$this->assertNotEmpty($errors);
+		expect($errors)->not->toBeEmpty();
 		$joined = implode("\n", $errors);
-		$this->assertStringContainsString('snmpUsername', $joined);
-		$this->assertStringContainsString('snmpCommunity', $joined);
+		expect($joined)->toContain('snmpUsername');
+		expect($joined)->toContain('snmpCommunity');
 
 		$plan = $service->plan($doc);
-		$this->assertTrue($plan->hasErrors());
-		$this->assertStringContainsString('snmpUsername', $plan->formatText());
-	}
+		expect($plan->hasErrors())->toBeTrue();
+		expect($plan->formatText())->toContain('snmpUsername');
+	});
 
-	public function testSnmpV3AuthAndPrivDependenciesAreEnforcedInValidateAndPlan(): void {
-		$service = $this->makeService();
+it('snmp v3 auth and priv dependencies are enforced in validate and plan', function () {
+		$service = wm_test_cross_parameter_validator_test_makeService();
 
 		// Auth protocol set without password.
 		$yamlAuthNoPass = <<<'YAML'
@@ -134,8 +132,8 @@ spec:
       snmpAuthProtocol: SHA256
 YAML;
 		$docAuth = CascCodec::parse(CascCodec::YAML, $yamlAuthNoPass);
-		$this->assertStringContainsString('requires snmpPassword', implode("\n", $service->validate($docAuth)));
-		$this->assertTrue($service->plan($docAuth)->hasErrors());
+		expect(implode("\n", $service->validate($docAuth)))->toContain('requires snmpPassword');
+		expect($service->plan($docAuth)->hasErrors())->toBeTrue();
 
 		// Privacy protocol set without active auth protocol (invalid noAuthPriv) and without passphrase.
 		$yamlPrivNoAuth = <<<'YAML'
@@ -152,9 +150,9 @@ spec:
 YAML;
 		$docPriv = CascCodec::parse(CascCodec::YAML, $yamlPrivNoAuth);
 		$privErr = implode("\n", $service->validate($docPriv));
-		$this->assertStringContainsString('authPriv requires authentication', $privErr);
-		$this->assertStringContainsString('requires snmpPrivPassphrase', $privErr);
-		$this->assertTrue($service->plan($docPriv)->hasErrors());
+		expect($privErr)->toContain('authPriv requires authentication');
+		expect($privErr)->toContain('requires snmpPrivPassphrase');
+		expect($service->plan($docPriv)->hasErrors())->toBeTrue();
 
 		// Privacy passphrase set without active privacy protocol.
 		$yamlOrphanPriv = <<<'YAML'
@@ -170,12 +168,12 @@ spec:
       snmpPrivPassphrase: 'env:SNMP_PRIV'
 YAML;
 		$docOrphan = CascCodec::parse(CascCodec::YAML, $yamlOrphanPriv);
-		$this->assertStringContainsString('without an active snmpPrivProtocol', implode("\n", $service->validate($docOrphan)));
-		$this->assertTrue($service->plan($docOrphan)->hasErrors());
-	}
+		expect(implode("\n", $service->validate($docOrphan)))->toContain('without an active snmpPrivProtocol');
+		expect($service->plan($docOrphan)->hasErrors())->toBeTrue();
+	});
 
-	public function testSnmpV1AndV2RequireCommunityAndRejectV3Fields(): void {
-		$service = $this->makeService();
+it('snmp v1 and v2 require community and reject v3 fields', function () {
+		$service = wm_test_cross_parameter_validator_test_makeService();
 		$yaml    = <<<'YAML'
 apiVersion: cacti.net/v1alpha1
 kind: CactiConfig
@@ -202,17 +200,17 @@ YAML;
 		$errors = $service->validate($doc);
 		$joined = implode("\n", $errors);
 
-		$this->assertStringContainsString('requires non-empty snmpCommunity', $joined);
-		$this->assertStringContainsString('must not set SNMPv3-only field "snmpUsername"', $joined);
-		$this->assertStringContainsString('must not set SNMPv3-only field "snmpAuthProtocol"', $joined);
-		$this->assertStringContainsString('snmpVersion 4 is invalid', $joined);
+		expect($joined)->toContain('requires non-empty snmpCommunity');
+		expect($joined)->toContain('must not set SNMPv3-only field "snmpUsername"');
+		expect($joined)->toContain('must not set SNMPv3-only field "snmpAuthProtocol"');
+		expect($joined)->toContain('snmpVersion 4 is invalid');
 
 		$plan = $service->plan($doc);
-		$this->assertTrue($plan->hasErrors());
-	}
+		expect($plan->hasErrors())->toBeTrue();
+	});
 
-	public function testDeviceToSiteAndDeviceToPollerReferenceIntegrity(): void {
-		$service = $this->makeService();
+it('device to site and device to poller reference integrity', function () {
+		$service = wm_test_cross_parameter_validator_test_makeService();
 		$yaml    = <<<'YAML'
 apiVersion: cacti.net/v1alpha1
 kind: CactiConfig
@@ -229,15 +227,15 @@ YAML;
 		$errors = $service->validate($doc);
 		$joined = implode("\n", $errors);
 
-		$this->assertStringContainsString('unknown site "ghost-site"', $joined);
-		$this->assertStringContainsString('unknown poller "ghost-poller"', $joined);
+		expect($joined)->toContain('unknown site "ghost-site"');
+		expect($joined)->toContain('unknown poller "ghost-poller"');
 
 		$plan = $service->plan($doc);
-		$this->assertTrue($plan->hasErrors());
-	}
+		expect($plan->hasErrors())->toBeTrue();
+	});
 
-	public function testDuplicateNaturalKeysAndDuplicateHostnameDescriptionPairsAreDetected(): void {
-		$service = $this->makeService();
+it('duplicate natural keys and duplicate hostname description pairs are detected', function () {
+		$service = wm_test_cross_parameter_validator_test_makeService();
 		$yaml    = <<<'YAML'
 apiVersion: cacti.net/v1alpha1
 kind: CactiConfig
@@ -267,18 +265,18 @@ YAML;
 		$errors = CrossParameterValidator::validate($doc);
 		$joined = implode("\n", $errors);
 
-		$this->assertStringContainsString('Duplicate site natural key "dup-site"', $joined);
-		$this->assertStringContainsString('Duplicate poller natural key "dup-poller"', $joined);
-		$this->assertStringContainsString('Duplicate tree natural key "dup-tree"', $joined);
-		$this->assertStringContainsString('Duplicate device natural key "dev-a"', $joined);
-		$this->assertStringContainsString('Duplicate device hostname/description pair "10.0.5.1::Same Host Desc"', $joined);
+		expect($joined)->toContain('Duplicate site natural key "dup-site"');
+		expect($joined)->toContain('Duplicate poller natural key "dup-poller"');
+		expect($joined)->toContain('Duplicate tree natural key "dup-tree"');
+		expect($joined)->toContain('Duplicate device natural key "dev-a"');
+		expect($joined)->toContain('Duplicate device hostname/description pair "10.0.5.1::Same Host Desc"');
 
-		$this->assertNotEmpty($service->validate($doc));
-		$this->assertTrue($service->plan($doc)->hasErrors());
-	}
+		expect($service->validate($doc))->not->toBeEmpty();
+		expect($service->plan($doc)->hasErrors())->toBeTrue();
+	});
 
-	public function testFractionalSnmpVersionsAreRejectedWhileIntegralStringsPass(): void {
-		$service = $this->makeService();
+it('fractional snmp versions are rejected while integral strings pass', function () {
+		$service = wm_test_cross_parameter_validator_test_makeService();
 		$yaml    = <<<'YAML'
 apiVersion: cacti.net/v1alpha1
 kind: CactiConfig
@@ -305,14 +303,14 @@ YAML;
 		$errors = $service->validate($doc);
 		$joined = implode("\n", $errors);
 
-		$this->assertCount(2, $errors);
-		$this->assertStringNotContainsString('str-ok-v2', $joined);
-		$this->assertStringContainsString('Device "float-v25" snmpVersion must be 0, 1, 2, or 3', $joined);
-		$this->assertStringContainsString('Device "str-v25" snmpVersion must be 0, 1, 2, or 3', $joined);
-		$this->assertTrue($service->plan($doc)->hasErrors());
-	}
+		expect($errors)->toHaveCount(2);
+		expect($joined)->not->toContain('str-ok-v2');
+		expect($joined)->toContain('Device "float-v25" snmpVersion must be 0, 1, 2, or 3');
+		expect($joined)->toContain('Device "str-v25" snmpVersion must be 0, 1, 2, or 3');
+		expect($service->plan($doc)->hasErrors())->toBeTrue();
+	});
 
-	public function testEffectiveSnmpVersionAndStoredV3UsernameAreRespected(): void {
+it('effective snmp version and stored v3 username are respected', function () {
 		$repo = new InMemoryStateRepository();
 		$repo->saveDevice([
 			'external_id'          => 'existing-v3',
@@ -327,7 +325,7 @@ YAML;
 			'snmp_priv_protocol'   => 'AES256',
 			'snmp_priv_passphrase' => 'stored_priv',
 		]);
-		$service = $this->makeService($repo);
+		$service = wm_test_cross_parameter_validator_test_makeService($repo);
 
 		// Partial manifest omitting snmpUsername on existing v3 device must pass.
 		$yamlValidPartial = <<<'YAML'
@@ -341,8 +339,8 @@ spec:
       snmpVersion: 3
 YAML;
 		$docValid = CascCodec::parse(CascCodec::YAML, $yamlValidPartial);
-		$this->assertSame([], $service->validate($docValid));
-		$this->assertFalse($service->plan($docValid)->hasErrors());
+		expect($service->validate($docValid))->toBe([]);
+		expect($service->plan($docValid)->hasErrors())->toBeFalse();
 
 		// Explicitly blanking snmpUsername on existing v3 device must fail.
 		$yamlClearUser = <<<'YAML'
@@ -357,7 +355,7 @@ spec:
       snmpUsername: ""
 YAML;
 		$docClear = CascCodec::parse(CascCodec::YAML, $yamlClearUser);
-		$this->assertStringContainsString('requires non-empty snmpUsername', implode("\n", $service->validate($docClear)));
+		expect(implode("\n", $service->validate($docClear)))->toContain('requires non-empty snmpUsername');
 
 		// Omitting snmpVersion on existing v3 device still derives effective version 3 and rejects snmpCommunity.
 		$yamlOmittedVersionConflict = <<<'YAML'
@@ -371,8 +369,8 @@ spec:
       snmpCommunity: 'env:SNMP_COMM'
 YAML;
 		$docConflict = CascCodec::parse(CascCodec::YAML, $yamlOmittedVersionConflict);
-		$this->assertStringContainsString('must not set SNMPv1/v2 snmpCommunity', implode("\n", $service->validate($docConflict)));
-		$this->assertTrue($service->plan($docConflict)->hasErrors());
+		expect(implode("\n", $service->validate($docConflict)))->toContain('must not set SNMPv1/v2 snmpCommunity');
+		expect($service->plan($docConflict)->hasErrors())->toBeTrue();
 
 		// Omitting snmpVersion on a new device defaults to effective version 2 and enforces v2 rules.
 		$yamlNewDefaultV2 = <<<'YAML'
@@ -387,16 +385,16 @@ spec:
 YAML;
 		$docNewDefault = CascCodec::parse(CascCodec::YAML, $yamlNewDefaultV2);
 		$newErrors     = implode("\n", $service->validate($docNewDefault));
-		$this->assertStringContainsString('requires non-empty snmpCommunity', $newErrors);
-		$this->assertStringContainsString('must not set SNMPv3-only field "snmpUsername"', $newErrors);
-	}
+		expect($newErrors)->toContain('requires non-empty snmpCommunity');
+		expect($newErrors)->toContain('must not set SNMPv3-only field "snmpUsername"');
+	});
 
-	public function testDeviceReferencingPrunedSiteOrPollerIsRejectedWhileKeptReferencesPass(): void {
+it('device referencing pruned site or poller is rejected while kept references pass', function () {
 		$repo = new InMemoryStateRepository();
 		$repo->saveSite(['name' => 'keep-site', 'city' => 'Austin']);
 		$repo->saveSite(['name' => 'drop-site', 'city' => 'Dallas']);
 		$repo->savePoller(['name' => 'drop-poller', 'hostname' => 'old.internal']);
-		$service = $this->makeService($repo);
+		$service = wm_test_cross_parameter_validator_test_makeService($repo);
 
 		$yaml = <<<'YAML'
 apiVersion: cacti.net/v1alpha1
@@ -427,25 +425,25 @@ YAML;
 		$doc = CascCodec::parse(CascCodec::YAML, $yaml);
 
 		// Without prune, live drop-site and drop-poller remain kept and valid.
-		$this->assertSame([], $service->validate($doc));
-		$this->assertFalse($service->plan($doc)->hasErrors());
+		expect($service->validate($doc))->toBe([]);
+		expect($service->plan($doc)->hasErrors())->toBeFalse();
 
 		// With prune on sites and pollers, referencing pruned resources fails validate and plan.
 		$pruneOpts  = ['prune' => ['sites', 'pollers']];
 		$valErrors  = implode("\n", $service->validate($doc, $pruneOpts));
-		$this->assertStringContainsString('references site "drop-site" which is pruned by this plan', $valErrors);
-		$this->assertStringContainsString('references poller "drop-poller" which is pruned by this plan', $valErrors);
+		expect($valErrors)->toContain('references site "drop-site" which is pruned by this plan');
+		expect($valErrors)->toContain('references poller "drop-poller" which is pruned by this plan');
 
 		$prunePlan = $service->plan($doc, $pruneOpts);
-		$this->assertTrue($prunePlan->hasErrors());
-		$this->assertStringContainsString('references site "drop-site" which is pruned by this plan', $prunePlan->formatText());
-		$this->assertStringContainsString('references poller "drop-poller" which is pruned by this plan', $prunePlan->formatText());
+		expect($prunePlan->hasErrors())->toBeTrue();
+		expect($prunePlan->formatText())->toContain('references site "drop-site" which is pruned by this plan');
+		expect($prunePlan->formatText())->toContain('references poller "drop-poller" which is pruned by this plan');
 
 		// Caller-supplied internal prunedSites/prunedPollers without public prune must not reject valid references.
-		$this->assertSame([], $service->validate($doc, ['prunedSites' => ['drop-site'], 'prunedPollers' => ['drop-poller']]));
-	}
+		expect($service->validate($doc, ['prunedSites' => ['drop-site'], 'prunedPollers' => ['drop-poller']]))->toBe([]);
+	});
 
-	public function testIpv6HostDescriptionPairsDoNotCollideAndExplicitNullSnmpPrivValidatesStoredProtocol(): void {
+it('ipv6 host description pairs do not collide and explicit null snmp priv validates stored protocol', function () {
 		$repo = new InMemoryStateRepository();
 		$repo->saveDevice([
 			'external_id'          => 'authpriv-dev',
@@ -460,7 +458,7 @@ YAML;
 			'snmp_priv_protocol'   => 'AES256',
 			'snmp_priv_passphrase' => 'priv_secret',
 		]);
-		$service = $this->makeService($repo);
+		$service = wm_test_cross_parameter_validator_test_makeService($repo);
 
 		// Distinct (hostname, description) pairs that would collide under naive "host::desc" concatenation.
 		$yamlDistinct = <<<'YAML'
@@ -480,7 +478,7 @@ spec:
       snmpCommunity: 'env:SNMP_COMM'
 YAML;
 		$docDistinct = CascCodec::parse(CascCodec::YAML, $yamlDistinct);
-		$this->assertSame([], $service->validate($docDistinct));
+		expect($service->validate($docDistinct))->toBe([]);
 
 		// Setting snmpAuthProtocol: NONE with snmpPrivProtocol: null leaves stored AES256 active in apply -> must reject!
 		$docNullPriv = new \Somethingwithproof\Casc\Model\CascDocument(
@@ -501,7 +499,6 @@ YAML;
 			]
 		);
 		$nullPrivErrors = implode("\n", $service->validate($docNullPriv));
-		$this->assertStringContainsString('authPriv requires authentication', $nullPrivErrors);
-		$this->assertTrue($service->plan($docNullPriv)->hasErrors());
-	}
-}
+		expect($nullPrivErrors)->toContain('authPriv requires authentication');
+		expect($service->plan($docNullPriv)->hasErrors())->toBeTrue();
+	});

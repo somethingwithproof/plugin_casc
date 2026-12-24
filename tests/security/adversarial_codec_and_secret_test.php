@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Security;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\Casc\Codec\CascCodec;
 use Somethingwithproof\Casc\Codec\CodecException;
 use Somethingwithproof\Casc\Codec\TemplateBridge;
@@ -33,30 +32,45 @@ use Somethingwithproof\Casc\Secret\SecretException;
 use Somethingwithproof\Casc\Secret\SecretPolicy;
 use Somethingwithproof\Casc\Secret\SecretResolver;
 
-final class AdversarialCodecAndSecretTest extends TestCase {
-	private string $tempDir = '';
+function wm_test_adversarial_codec_and_secret_test_removeTree(string $path) {
+		foreach (scandir($path) ?: [] as $entry) {
+			if ($entry === '.' || $entry === '..') {
+				continue;
+			}
 
-	protected function setUp(): void {
+			$full = $path . '/' . $entry;
+
+			if (is_link($full) || is_file($full)) {
+				unlink($full);
+			} elseif (is_dir($full)) {
+				wm_test_adversarial_codec_and_secret_test_removeTree($full);
+			}
+		}
+
+		@rmdir($path);
+	}
+
+beforeEach(function () {
 		$base          = realpath(sys_get_temp_dir()) ?: sys_get_temp_dir();
 		$this->tempDir = rtrim($base, '/') . '/casc_sec_test_' . bin2hex(random_bytes(6));
 		mkdir($this->tempDir, 0700, true);
-	}
+	});
 
-	protected function tearDown(): void {
+afterEach(function () {
 		if ($this->tempDir !== '' && is_dir($this->tempDir)) {
-			$this->removeTree($this->tempDir);
+			wm_test_adversarial_codec_and_secret_test_removeTree($this->tempDir);
 		}
-	}
+	});
 
-	public function testYamlRejectsDuplicateKeysInBlockAndJsonForms(): void {
+it('yaml rejects duplicate keys in block and json forms', function () {
 		$block = "a: 1\na: 2\n";
 
 		try {
 			YamlReader::parse($block);
 			$this->fail('Expected duplicate key exception in block YAML');
 		} catch (CodecException $e) {
-			$this->assertSame(2, $e->lineNumber);
-			$this->assertStringContainsString('Duplicate key', $e->getMessage());
+			expect($e->lineNumber)->toBe(2);
+			expect($e->getMessage())->toContain('Duplicate key');
 		}
 
 		$json = '{"a": 1, "a": 2}';
@@ -65,11 +79,11 @@ final class AdversarialCodecAndSecretTest extends TestCase {
 			YamlReader::parse($json);
 			$this->fail('Expected duplicate key exception in JSON-form YAML');
 		} catch (CodecException $e) {
-			$this->assertStringContainsString('Duplicate key', $e->getMessage());
+			expect($e->getMessage())->toContain('Duplicate key');
 		}
-	}
+	});
 
-	public function testYamlRejectsAnchorsAliasesTagsFlowMergeTabsAndAmbiguousScalars(): void {
+it('yaml rejects anchors aliases tags flow merge tabs and ambiguous scalars', function () {
 		$cases = [
 			'anchor'       => "a: &ref value\n",
 			'alias'        => "a: *ref\n",
@@ -98,18 +112,19 @@ final class AdversarialCodecAndSecretTest extends TestCase {
 				$threw = true;
 			}
 
-			$this->assertTrue($threw, 'Expected YamlReader to reject case: ' . $label);
+			expect($threw)->toBeTrue();
 		}
-	}
+	});
 
-	public function testYamlEnforcesByteAndDepthLimits(): void {
+it('yaml enforces byte and depth limits', function () {
 		$tooBig = str_repeat("a: 1\n", 100);
 
-		$this->expectException(CodecException::class);
-		YamlReader::parse($tooBig, 64);
-	}
+		expect(static function () use ($tooBig): void {
+			YamlReader::parse($tooBig, 64);
+		})->toThrow(CodecException::class);
+	});
 
-	public function testYamlEnforcesMaxDepth16(): void {
+it('yaml enforces max depth16', function () {
 		$deep = '';
 
 		for ($i = 0; $i < 17; $i++) {
@@ -118,11 +133,12 @@ final class AdversarialCodecAndSecretTest extends TestCase {
 
 		$deep .= str_repeat('  ', 17) . "leaf: 1\n";
 
-		$this->expectException(CodecException::class);
-		YamlReader::parse($deep, YamlReader::MAX_BYTES, 16);
-	}
+		expect(static function () use ($deep): void {
+			YamlReader::parse($deep, YamlReader::MAX_BYTES, 16);
+		})->toThrow(CodecException::class);
+	});
 
-	public function testXmlRejectsDoctypeEntitiesAndXxePayloads(): void {
+it('xml rejects doctype entities and xxe payloads', function () {
 		$payloads = [
 			'xxe_file' => '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><cacti-casc apiVersion="cacti.net/v1alpha1" kind="CactiConfig"><metadata><entry key="a" type="string">&xxe;</entry></metadata></cacti-casc>',
 			'billion_laughs' => '<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;">]><cacti-casc apiVersion="cacti.net/v1alpha1" kind="CactiConfig"/>',
@@ -140,11 +156,11 @@ final class AdversarialCodecAndSecretTest extends TestCase {
 				$threw = true;
 			}
 
-			$this->assertTrue($threw, 'Expected XmlCodec to reject payload: ' . $label);
+			expect($threw)->toBeTrue();
 		}
-	}
+	});
 
-	public function testExportNeverLeaksBlockedKeysOrDatabaseCredentials(): void {
+it('export never leaks blocked keys or database credentials', function () {
 		$repo = new InMemoryStateRepository();
 
 		// Populate hard-blocked keys and all 4 settings password keys + DB credentials.
@@ -209,20 +225,20 @@ final class AdversarialCodecAndSecretTest extends TestCase {
 		];
 
 		foreach ($forbiddenSecrets as $secret) {
-			$this->assertStringNotContainsString($secret, $yaml, 'YAML export leaked secret: ' . $secret);
-			$this->assertStringNotContainsString($secret, $xml, 'XML export leaked secret: ' . $secret);
+			expect($yaml)->not->toContain($secret);
+			expect($xml)->not->toContain($secret);
 		}
 
 		// Verify placeholder env: references were emitted instead and path_rrdtool is in reference:.
-		$this->assertStringContainsString('env:CACTI_SECRET_SETTINGS_SNMP_PASSWORD', $yaml);
-		$this->assertStringContainsString('env:CACTI_SECRET_POLLER_REMOTE_1_DBPASS', $yaml);
-		$this->assertStringContainsString('path_rrdtool: /usr/bin/rrdtool', $yaml);
-		$this->assertTrue(SecretPolicy::isSecretColumn('automation_snmp_items', 'snmp_password'));
-		$this->assertTrue(SecretPolicy::isSecretColumn('snmpagent_managers', 'snmp_priv_passphrase'));
-		$this->assertTrue(SecretPolicy::isSecretColumn('user_domains_ldap', 'specific_password'));
-	}
+		expect($yaml)->toContain('env:CACTI_SECRET_SETTINGS_SNMP_PASSWORD');
+		expect($yaml)->toContain('env:CACTI_SECRET_POLLER_REMOTE_1_DBPASS');
+		expect($yaml)->toContain('path_rrdtool: /usr/bin/rrdtool');
+		expect(SecretPolicy::isSecretColumn('automation_snmp_items', 'snmp_password'))->toBeTrue();
+		expect(SecretPolicy::isSecretColumn('snmpagent_managers', 'snmp_priv_passphrase'))->toBeTrue();
+		expect(SecretPolicy::isSecretColumn('user_domains_ldap', 'specific_password'))->toBeTrue();
+	});
 
-	public function testSecretResolverConfinesFilesRejectsSymlinksAndEnforcesMode(): void {
+it('secret resolver confines files rejects symlinks and enforces mode', function () {
 		$allowedDir = $this->tempDir . '/secrets';
 		$outsideDir = $this->tempDir . '/outside';
 		mkdir($allowedDir, 0700, true);
@@ -253,10 +269,10 @@ final class AdversarialCodecAndSecretTest extends TestCase {
 			static fn (string $plugin, string $slot): string => $plugin . ':' . $slot . ':vaulted'
 		);
 
-		$this->assertSame('env-resolved-val', $resolver->resolve('env:TEST_SECRET_VAR'));
-		$this->assertSame('top-secret-400', $resolver->resolve('file:' . $goodFile0400));
-		$this->assertSame('top-secret-600', $resolver->resolve('file:' . $goodFile0600));
-		$this->assertSame('redfish:bmc1:vaulted', $resolver->resolve('vault:redfish:bmc1'));
+		expect($resolver->resolve('env:TEST_SECRET_VAR'))->toBe('env-resolved-val');
+		expect($resolver->resolve('file:' . $goodFile0400))->toBe('top-secret-400');
+		expect($resolver->resolve('file:' . $goodFile0600))->toBe('top-secret-600');
+		expect($resolver->resolve('vault:redfish:bmc1'))->toBe('redfish:bmc1:vaulted');
 
 		$rejected = [
 			'bad_mode'     => 'file:' . $badModeFile,
@@ -277,11 +293,11 @@ final class AdversarialCodecAndSecretTest extends TestCase {
 				$threw = true;
 			}
 
-			$this->assertTrue($threw, 'Expected SecretResolver to reject: ' . $label);
+			expect($threw)->toBeTrue();
 		}
-	}
+	});
 
-	public function testTemplateBridgeRejectsTraversalSymlinkXxeAndShaMismatch(): void {
+it('template bridge rejects traversal symlink xxe and sha mismatch', function () {
 		$tplDir = $this->tempDir . '/templates';
 		mkdir($tplDir, 0700, true);
 
@@ -290,8 +306,8 @@ final class AdversarialCodecAndSecretTest extends TestCase {
 		$goodSha = hash('sha256', $goodXml);
 
 		$inspected = TemplateBridge::inspectTemplateFile('templates/good.xml', $this->tempDir, $goodSha);
-		$this->assertSame($goodSha, $inspected['sha256']);
-		$this->assertSame(['abcdef0123456789abcdef0123456789'], TemplateBridge::extractHashes((string) $inspected['xmlContent']));
+		expect($inspected['sha256'])->toBe($goodSha);
+		expect(TemplateBridge::extractHashes((string) $inspected['xmlContent']))->toBe(['abcdef0123456789abcdef0123456789']);
 
 		$xxeXml = '<!DOCTYPE foo [<!ENTITY x SYSTEM "file:///etc/passwd">]><cacti/>';
 		file_put_contents($tplDir . '/xxe.xml', $xxeXml);
@@ -317,26 +333,6 @@ final class AdversarialCodecAndSecretTest extends TestCase {
 				$threw = true;
 			}
 
-			$this->assertTrue($threw, 'Expected TemplateBridge to reject: ' . $label);
+			expect($threw)->toBeTrue();
 		}
-	}
-
-	private function removeTree(string $path): void {
-		foreach (scandir($path) ?: [] as $entry) {
-			if ($entry === '.' || $entry === '..') {
-				continue;
-			}
-
-			$full = $path . '/' . $entry;
-
-			if (is_link($full) || is_file($full)) {
-				@chmod($full, 0600);
-				@unlink($full);
-			} elseif (is_dir($full)) {
-				$this->removeTree($full);
-			}
-		}
-
-		@rmdir($path);
-	}
-}
+	});

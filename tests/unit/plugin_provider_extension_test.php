@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\Casc\Tests\Unit;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\Casc\Codec\CascCodec;
 use Somethingwithproof\Casc\Codec\CodecException;
 use Somethingwithproof\Casc\Codec\TemplateBridge;
@@ -32,16 +31,118 @@ use Somethingwithproof\Casc\Extension\ProviderRegistry;
 use Somethingwithproof\Casc\Repository\InMemoryStateRepository;
 use Somethingwithproof\Casc\Secret\SecretResolver;
 
-final class PluginProviderExtensionTest extends TestCase {
-	private string $tempDir = '';
+function wm_test_plugin_provider_extension_test_hookHealthySmokeping(ProviderRegistrar $registrar) {
+		$registrar->register(new PluginProviderDescriptor(
+			'smokeping',
+			'1',
+			static fn (array $opts): array => ['config' => ['freshnessAllowance' => 300], 'reference' => ['mount' => '/var/lib/smokeping']],
+			static fn (array $cfg): array => [],
+			static fn (array $cfg, array $opts): array => [['operation' => 'update', 'key' => 'freshnessAllowance', 'message' => 'Reconcile freshnessAllowance']],
+			static fn (array $cfg, string $hash, array $opts): array => ['ok' => true]
+		));
+	}
 
-	protected function setUp(): void {
+function wm_test_plugin_provider_extension_test_hookThrowing(ProviderRegistrar $registrar) {
+		throw new \RuntimeException('broken hook');
+	}
+
+function wm_test_plugin_provider_extension_test_hookHijackForeignSlug(ProviderRegistrar $registrar) {
+		$registrar->register(new PluginProviderDescriptor(
+			'smokeping',
+			'1',
+			static fn (array $opts): array => [],
+			static fn (array $cfg): array => [],
+			static fn (array $cfg, array $opts): array => [],
+			static fn (array $cfg, string $hash, array $opts): array => ['ok' => true]
+		));
+	}
+
+function wm_test_plugin_provider_extension_test_hookPlainArrayViaRegistrar(ProviderRegistrar $registrar) {
+		$registrar->register([
+			'slug'          => 'doctor',
+			'schemaVersion' => '1',
+			'export'        => static fn (array $opts): array => ['config' => ['timeout' => 30]],
+			'validate'      => static fn (array $cfg): array => [],
+			'plan'          => static fn (array $cfg, array $opts): array => [],
+			'apply'         => static fn (array $cfg, string $hash, array $opts): array => ['ok' => true],
+			'schema'        => [
+				'type'       => 'object',
+				'properties' => [
+					'timeout' => ['type' => 'integer', 'minimum' => 1],
+				],
+			],
+		]);
+	}
+
+function wm_test_plugin_provider_extension_test_hookPlainArrayByReturn(ProviderRegistrar $registrar) {
+		return [
+			'slug'           => 'mcp',
+			'schemaVersion'  => '2',
+			'export'         => static fn (array $opts): array => ['config' => ['readOnly' => true]],
+			'validate'       => static fn (array $cfg): array => [],
+			'plan'           => static fn (array $cfg, array $opts): array => [],
+			'apply'          => static fn (array $cfg, string $hash, array $opts): array => ['ok' => true],
+			'describeSchema' => static fn (): array => [
+				'type'       => 'object',
+				'properties' => [
+					'readOnly' => ['type' => 'boolean'],
+				],
+			],
+		];
+	}
+
+function wm_test_plugin_provider_extension_test_hookInvalidPlainArray(ProviderRegistrar $registrar) {
+		return [
+			'slug'          => 'badarray',
+			'schemaVersion' => '1',
+			'export'        => 'not_callable',
+		];
+	}
+
+function wm_test_plugin_provider_extension_test_hookForeignSlugReturn(ProviderRegistrar $registrar) {
+		return [
+			'slug'          => 'doctor',
+			'schemaVersion' => '1',
+			'export'        => static fn (array $opts): array => [],
+			'validate'      => static fn (array $cfg): array => [],
+			'plan'          => static fn (array $cfg, array $opts): array => [],
+			'apply'         => static fn (array $cfg, string $hash, array $opts): array => ['ok' => true],
+		];
+	}
+
+function wm_test_plugin_provider_extension_test_hookThrowingSchemaProvider(ProviderRegistrar $registrar) {
+		$registrar->register([
+			'slug'           => 'flakyschema',
+			'schemaVersion'  => '1',
+			'export'         => static fn (array $opts): array => [],
+			'validate'       => static fn (array $cfg): array => [],
+			'plan'           => static fn (array $cfg, array $opts): array => [],
+			'apply'          => static fn (array $cfg, string $hash, array $opts): array => ['ok' => true],
+			'describeSchema' => static function (): array {
+				throw new \RuntimeException('schema callback exploded');
+			},
+		]);
+	}
+
+function wm_test_plugin_provider_extension_test_hookTemplateCompilerCallable(array $compilers) {
+		return static fn (string $yaml, array $ctx): string => '<cacti/>';
+	}
+
+function wm_test_plugin_provider_extension_test_hookTemplateCompilerDescriptor(array $compilers) {
+		return ['compile' => static fn (string $yaml, array $ctx): string => '<cacti/>'];
+	}
+
+function wm_test_plugin_provider_extension_test_hookTemplateCompilerThrow(array $compilers) {
+		throw new \RuntimeException('compiler hook failed');
+	}
+
+beforeEach(function () {
 		$base          = realpath(sys_get_temp_dir()) ?: sys_get_temp_dir();
 		$this->tempDir = rtrim($base, '/') . '/casc_ext_test_' . bin2hex(random_bytes(6));
 		mkdir($this->tempDir . '/templates', 0700, true);
-	}
+	});
 
-	protected function tearDown(): void {
+afterEach(function () {
 		if ($this->tempDir !== '' && is_dir($this->tempDir)) {
 			foreach (glob($this->tempDir . '/templates/*') ?: [] as $file) {
 				@unlink($file);
@@ -49,25 +150,25 @@ final class PluginProviderExtensionTest extends TestCase {
 			@rmdir($this->tempDir . '/templates');
 			@rmdir($this->tempDir);
 		}
-	}
+	});
 
-	public function testFaultIsolatedHookDispatchPreservesHealthyProviders(): void {
+it('fault isolated hook dispatch preserves healthy providers', function () {
 		$registry = new ProviderRegistry();
 
 		$registry->dispatchHooks([
-			['name' => 'smokeping', 'file' => 'setup.php', 'function' => self::class . '::hookHealthySmokeping'],
-			['name' => 'broken', 'file' => 'setup.php', 'function' => self::class . '::hookThrowing'],
-			['name' => 'evil', 'file' => 'setup.php', 'function' => self::class . '::hookHijackForeignSlug'],
-			['name' => 'traversal', 'file' => '../evil.php', 'function' => self::class . '::hookHealthySmokeping'],
-			['name' => 'cacti', 'file' => 'setup.php', 'function' => self::class . '::hookHealthySmokeping'],
+			['name' => 'smokeping', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookHealthySmokeping'],
+			['name' => 'broken', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookThrowing'],
+			['name' => 'evil', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookHijackForeignSlug'],
+			['name' => 'traversal', 'file' => '../evil.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookHealthySmokeping'],
+			['name' => 'cacti', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookHealthySmokeping'],
 		]);
 
-		$this->assertTrue($registry->has('smokeping'));
-		$this->assertFalse($registry->has('broken'));
-		$this->assertFalse($registry->has('evil'));
-		$this->assertFalse($registry->has('traversal'));
-		$this->assertFalse($registry->has('cacti'));
-		$this->assertCount(4, $registry->faults());
+		expect($registry->has('smokeping'))->toBeTrue();
+		expect($registry->has('broken'))->toBeFalse();
+		expect($registry->has('evil'))->toBeFalse();
+		expect($registry->has('traversal'))->toBeFalse();
+		expect($registry->has('cacti'))->toBeFalse();
+		expect($registry->faults())->toHaveCount(4);
 
 		// End-to-end export, plan, and apply through CascService.
 		$repo = new InMemoryStateRepository();
@@ -75,68 +176,68 @@ final class PluginProviderExtensionTest extends TestCase {
 		$service = new CascService($repo, new SecretResolver(), $registry);
 
 		$exported = $service->exportDocument();
-		$this->assertSame(300, $exported->spec['plugins']['installed'][0]['config']['freshnessAllowance']);
-		$this->assertSame('/var/lib/smokeping', $exported->reference['plugins']['smokeping']['mount']);
+		expect($exported->spec['plugins']['installed'][0]['config']['freshnessAllowance'])->toBe(300);
+		expect($exported->reference['plugins']['smokeping']['mount'])->toBe('/var/lib/smokeping');
 
 		$yaml = CascCodec::write(CascCodec::YAML, $exported);
 		$doc  = CascCodec::parse(CascCodec::YAML, $yaml);
 		$plan = $service->plan($doc);
 
-		$this->assertFalse($plan->hasErrors());
-		$this->assertTrue($plan->hasChanges());
+		expect($plan->hasErrors())->toBeFalse();
+		expect($plan->hasChanges())->toBeTrue();
 
 		$apply = $service->apply($doc, $plan->planHash, 'admin', 'cli');
-		$this->assertTrue($apply->succeeded);
-	}
+		expect($apply->succeeded)->toBeTrue();
+	});
 
-	public function testPlainArrayProviderRegistrationViaRegistrarAndReturnValue(): void {
+it('plain array provider registration via registrar and return value', function () {
 		$registry = new ProviderRegistry();
 		$registry->dispatchHooks([
-			['name' => 'doctor', 'file' => 'setup.php', 'function' => self::class . '::hookPlainArrayViaRegistrar'],
-			['name' => 'mcp', 'file' => 'setup.php', 'function' => self::class . '::hookPlainArrayByReturn'],
-			['name' => 'badarray', 'file' => 'setup.php', 'function' => self::class . '::hookInvalidPlainArray'],
-			['name' => 'hijackreturn', 'file' => 'setup.php', 'function' => self::class . '::hookForeignSlugReturn'],
+			['name' => 'doctor', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookPlainArrayViaRegistrar'],
+			['name' => 'mcp', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookPlainArrayByReturn'],
+			['name' => 'badarray', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookInvalidPlainArray'],
+			['name' => 'hijackreturn', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookForeignSlugReturn'],
 		]);
 
-		$this->assertTrue($registry->has('doctor'));
-		$this->assertTrue($registry->has('mcp'));
-		$this->assertFalse($registry->has('badarray'));
-		$this->assertFalse($registry->has('hijackreturn'));
-		$this->assertCount(2, $registry->faults());
+		expect($registry->has('doctor'))->toBeTrue();
+		expect($registry->has('mcp'))->toBeTrue();
+		expect($registry->has('badarray'))->toBeFalse();
+		expect($registry->has('hijackreturn'))->toBeFalse();
+		expect($registry->faults())->toHaveCount(2);
 
-		$this->assertSame('1', $registry->get('doctor')?->schemaVersion);
-		$this->assertSame('2', $registry->get('mcp')?->schemaVersion);
-	}
+		expect($registry->get('doctor')?->schemaVersion)->toBe('1');
+		expect($registry->get('mcp')?->schemaVersion)->toBe('2');
+	});
 
-	public function testJsonSchemaDraft202012AcrossCoreAndPluginProviders(): void {
+it('json schema draft202012 across core and plugin providers', function () {
 		$registry = new ProviderRegistry();
 		$registry->dispatchHooks([
-			['name' => 'doctor', 'file' => 'setup.php', 'function' => self::class . '::hookPlainArrayViaRegistrar'],
-			['name' => 'mcp', 'file' => 'setup.php', 'function' => self::class . '::hookPlainArrayByReturn'],
-			['name' => 'flakyschema', 'file' => 'setup.php', 'function' => self::class . '::hookThrowingSchemaProvider'],
+			['name' => 'doctor', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookPlainArrayViaRegistrar'],
+			['name' => 'mcp', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookPlainArrayByReturn'],
+			['name' => 'flakyschema', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookThrowingSchemaProvider'],
 		]);
 
 		$service = new CascService(new InMemoryStateRepository(), new SecretResolver(), $registry);
 		$schema  = $service->describeSchema();
 
-		$this->assertSame('https://json-schema.org/draft/2020-12/schema', $schema['$schema']);
-		$this->assertSame('object', $schema['type']);
-		$this->assertSame(['apiVersion', 'kind'], $schema['required']);
+		expect($schema['$schema'])->toBe('https://json-schema.org/draft/2020-12/schema');
+		expect($schema['type'])->toBe('object');
+		expect($schema['required'])->toBe(['apiVersion', 'kind']);
 
 		foreach (['settings', 'sites', 'pollers', 'templates', 'devices', 'trees', 'plugins', 'external_links'] as $domain) {
-			$this->assertArrayHasKey($domain, $schema['properties']['spec']['properties']);
+			expect($schema['properties']['spec']['properties'])->toHaveKey($domain);
 		}
 
 		$pluginsSchema = $schema['properties']['spec']['properties']['plugins'];
-		$this->assertArrayHasKey('x-plugin-providers', $pluginsSchema);
-		$this->assertArrayHasKey('doctor', $pluginsSchema['x-plugin-providers']);
-		$this->assertArrayHasKey('mcp', $pluginsSchema['x-plugin-providers']);
-		$this->assertSame('integer', $pluginsSchema['x-plugin-providers']['doctor']['schema']['properties']['timeout']['type']);
-		$this->assertSame('boolean', $pluginsSchema['x-plugin-providers']['mcp']['schema']['properties']['readOnly']['type']);
+		expect($pluginsSchema)->toHaveKey('x-plugin-providers');
+		expect($pluginsSchema['x-plugin-providers'])->toHaveKey('doctor');
+		expect($pluginsSchema['x-plugin-providers'])->toHaveKey('mcp');
+		expect($pluginsSchema['x-plugin-providers']['doctor']['schema']['properties']['timeout']['type'])->toBe('integer');
+		expect($pluginsSchema['x-plugin-providers']['mcp']['schema']['properties']['readOnly']['type'])->toBe('boolean');
 
 		// Faulty describeSchema callback was isolated without crashing schema generation.
-		$this->assertArrayNotHasKey('schema', $pluginsSchema['x-plugin-providers']['flakyschema']);
-		$this->assertNotEmpty($registry->faults());
+		expect($pluginsSchema['x-plugin-providers']['flakyschema'])->not->toHaveKey('schema');
+		expect($registry->faults())->not->toBeEmpty();
 
 		// Anonymous provider schemas with local $defs/$ref receive distinct embedded $id resources,
 		// while schemas that already specify $id preserve their identifier.
@@ -181,12 +282,12 @@ final class PluginProviderExtensionTest extends TestCase {
 			$bySlug[$rule['if']['properties']['slug']['const']] = $rule['then']['properties']['config'];
 		}
 
-		$this->assertSame('https://cacti.net/schemas/casc/v1alpha1/plugins/anonref.schema.json', $bySlug['anonref']['$id']);
-		$this->assertSame('#/$defs/port', $bySlug['anonref']['properties']['listenPort']['$ref']);
-		$this->assertSame('https://example.org/schemas/customid.schema.json', $bySlug['customid']['$id']);
-	}
+		expect($bySlug['anonref']['$id'])->toBe('https://cacti.net/schemas/casc/v1alpha1/plugins/anonref.schema.json');
+		expect($bySlug['anonref']['properties']['listenPort']['$ref'])->toBe('#/$defs/port');
+		expect($bySlug['customid']['$id'])->toBe('https://example.org/schemas/customid.schema.json');
+	});
 
-	public function testYamlTemplateCompilationFaultIsolationAndInvalidXmlRejection(): void {
+it('yaml template compilation fault isolation and invalid xml rejection', function () {
 		$yamlTpl = "template:\n  name: Linux YAML\n";
 		file_put_contents($this->tempDir . '/templates/linux.yaml', $yamlTpl);
 		file_put_contents($this->tempDir . '/templates/switch.YML', $yamlTpl);
@@ -204,17 +305,17 @@ spec:
 YAML;
 		$doc        = CascCodec::parse(CascCodec::YAML, $manifest);
 		$valErrors  = $serviceNoCompiler->validate($doc, ['baseDir' => $this->tempDir]);
-		$this->assertCount(1, $valErrors);
-		$this->assertStringContainsString('plugin_yaml', $valErrors[0]);
-		$this->assertStringContainsString('casc_register_template_compilers', $valErrors[0]);
+		expect($valErrors)->toHaveCount(1);
+		expect($valErrors[0])->toContain('plugin_yaml');
+		expect($valErrors[0])->toContain('casc_register_template_compilers');
 
 		// Also fails validation cleanly when baseDir is omitted.
 		$valNoBase = $serviceNoCompiler->validate($doc);
-		$this->assertCount(1, $valNoBase);
-		$this->assertStringContainsString('plugin_yaml', $valNoBase[0]);
+		expect($valNoBase)->toHaveCount(1);
+		expect($valNoBase[0])->toContain('plugin_yaml');
 
 		$planNoCompiler = $serviceNoCompiler->plan($doc, ['baseDir' => $this->tempDir]);
-		$this->assertTrue($planNoCompiler->hasErrors());
+		expect($planNoCompiler->hasErrors())->toBeTrue();
 
 		// 2. Faulty first compiler is isolated and second healthy compiler succeeds end-to-end (validate, plan, apply).
 		$faultyCompiler = static function (string $yaml, array $ctx): string {
@@ -235,15 +336,15 @@ spec:
 YAML;
 		$docBoth = CascCodec::parse(CascCodec::YAML, $manifestBoth);
 
-		$this->assertSame([], $serviceCompiled->validate($docBoth, ['baseDir' => $this->tempDir]));
+		expect($serviceCompiled->validate($docBoth, ['baseDir' => $this->tempDir]))->toBe([]);
 		$plan = $serviceCompiled->plan($docBoth, ['baseDir' => $this->tempDir]);
-		$this->assertFalse($plan->hasErrors());
-		$this->assertSame(2, $plan->counts()['create']);
+		expect($plan->hasErrors())->toBeFalse();
+		expect($plan->counts()['create'])->toBe(2);
 
 		$apply = $serviceCompiled->apply($docBoth, $plan->planHash, 'admin', 'cli', ['baseDir' => $this->tempDir]);
-		$this->assertTrue($apply->succeeded);
-		$this->assertCount(2, $repo->importedTemplates);
-		$this->assertSame($validXml, $repo->importedTemplates[0]['payload']);
+		expect($apply->succeeded)->toBeTrue();
+		expect($repo->importedTemplates)->toHaveCount(2);
+		expect($repo->importedTemplates[0]['payload'])->toBe($validXml);
 
 		// 2b. Compiler returning structured array{xml: string} is accepted cleanly alongside string XML.
 		$arrayCompiler = static fn (string $yaml, array $ctx): array => [
@@ -252,7 +353,7 @@ YAML;
 			'hashes' => ['0123456789abcdef0123456789abcdef'],
 		];
 		$inspectedFromArray = TemplateBridge::inspectTemplateFile('templates/linux.yaml', $this->tempDir, null, [$arrayCompiler]);
-		$this->assertSame($validXml, $inspectedFromArray['xmlContent']);
+		expect($inspectedFromArray['xmlContent'])->toBe($validXml);
 
 		// 3. Invalid compiled XML (XXE DOCTYPE, wrong root, malformed XML, mismatched metadata) is strictly rejected.
 		$badOutputs = [
@@ -275,7 +376,7 @@ YAML;
 				$threw = true;
 			}
 
-			$this->assertTrue($threw, 'Expected TemplateBridge to reject compiled output: ' . $label);
+			expect($threw)->toBeTrue();
 		}
 
 		// 4. Throwing compiler exception message must never leak into CodecException diagnostics.
@@ -287,12 +388,12 @@ YAML;
 			TemplateBridge::inspectTemplateFile('templates/linux.yaml', $this->tempDir, null, [$secretThrowingCompiler]);
 			$this->fail('Expected CodecException from throwing compiler');
 		} catch (CodecException $e) {
-			$this->assertStringContainsString('compiler[0] threw RuntimeException', $e->getMessage());
-			$this->assertStringNotContainsString('TOP_SECRET_LEAK_123', $e->getMessage());
+			expect($e->getMessage())->toContain('compiler[0] threw RuntimeException');
+			expect($e->getMessage())->not->toContain('TOP_SECRET_LEAK_123');
 		}
-	}
+	});
 
-	public function testCompiledYamlTemplateXmlIsCryptographicallyBoundToConfirmedPlan(): void {
+it('compiled yaml template xml is cryptographically bound to confirmed plan', function () {
 		$yamlTpl = "template:\n  name: Linux YAML\n";
 		file_put_contents($this->tempDir . '/templates/bound.yaml', $yamlTpl);
 
@@ -317,17 +418,17 @@ YAML;
 		$service = new CascService($repo, new SecretResolver(), new ProviderRegistry(), '1.2.31', [$compiler]);
 
 		$planA = $service->plan($doc, ['baseDir' => $this->tempDir]);
-		$this->assertFalse($planA->hasErrors());
-		$this->assertSame(hash('sha256', $xmlA), $planA->actions[0]->changes['xmlSha256']['to']);
+		expect($planA->hasErrors())->toBeFalse();
+		expect($planA->actions[0]->changes['xmlSha256']['to'])->toBe(hash('sha256', $xmlA));
 
 		$currentXml = $xmlB;
 		$planB      = $service->plan($doc, ['baseDir' => $this->tempDir]);
-		$this->assertNotSame($planA->planHash, $planB->planHash);
+		expect($planB->planHash)->not->toBe($planA->planHash);
 
 		$driftedApply = $service->apply($doc, $planA->planHash, 'admin', 'cli', ['baseDir' => $this->tempDir]);
-		$this->assertFalse($driftedApply->succeeded);
-		$this->assertStringContainsString('Plan hash mismatch', $driftedApply->errors[0]);
-		$this->assertSame([], $repo->importedTemplates);
+		expect($driftedApply->succeeded)->toBeFalse();
+		expect($driftedApply->errors[0])->toContain('Plan hash mismatch');
+		expect($repo->importedTemplates)->toBe([]);
 
 		// 2. Non-deterministic compiler changes XML between Applier's live plan() and TemplatesProvider::apply() -> refused & rolled back.
 		$callCount         = 0;
@@ -342,9 +443,9 @@ YAML;
 
 		$confirmed = $service2->plan($doc, ['baseDir' => $this->tempDir]);
 		$refused   = $service2->apply($doc, $confirmed->planHash, 'admin', 'cli', ['baseDir' => $this->tempDir]);
-		$this->assertFalse($refused->succeeded);
-		$this->assertStringContainsString('compiled XML drifted after planning', $refused->errors[0]);
-		$this->assertSame([], $repo2->importedTemplates);
+		expect($refused->succeeded)->toBeFalse();
+		expect($refused->errors[0])->toContain('compiled XML drifted after planning');
+		expect($repo2->importedTemplates)->toBe([]);
 
 		// 3. Package + drifting YAML: preflight rejects YAML drift before importing the earlier package,
 		//    and valid package apply imports from a private staged copy rather than the mutable source path.
@@ -369,34 +470,34 @@ YAML;
 		$service3 = new CascService($repo3, new SecretResolver(), new ProviderRegistry(), '1.2.31', [$multiCompiler]);
 		$plan3    = $service3->plan($multiDoc, ['baseDir' => $this->tempDir]);
 		$apply3   = $service3->apply($multiDoc, $plan3->planHash, 'admin', 'cli', ['baseDir' => $this->tempDir]);
-		$this->assertFalse($apply3->succeeded);
-		$this->assertSame([], $repo3->importedTemplates, 'Earlier signed package must not be imported when a later template fails preflight');
+		expect($apply3->succeeded)->toBeFalse();
+		expect($repo3->importedTemplates)->toBe([], 'Earlier signed package must not be imported when a later template fails preflight');
 
 		$repo4    = new InMemoryStateRepository();
 		$service4 = new CascService($repo4, new SecretResolver(), new ProviderRegistry(), '1.2.31', [static fn (): string => $xmlA]);
 		$plan4    = $service4->plan($multiDoc, ['baseDir' => $this->tempDir]);
 		$apply4   = $service4->apply($multiDoc, $plan4->planHash, 'admin', 'cli', ['baseDir' => $this->tempDir]);
-		$this->assertTrue($apply4->succeeded, implode('; ', $apply4->errors));
-		$this->assertCount(2, $repo4->importedTemplates);
-		$this->assertNotSame(realpath($pkgPath), $repo4->importedTemplates[0]['payload']);
-		$this->assertFileDoesNotExist($repo4->importedTemplates[0]['payload'], 'Staged package temp file must be cleaned up after apply');
-	}
+		expect($apply4->succeeded)->toBeTrue();
+		expect($repo4->importedTemplates)->toHaveCount(2);
+		expect($repo4->importedTemplates[0]['payload'])->not->toBe(realpath($pkgPath));
+		expect($repo4->importedTemplates[0]['payload'])->not->toBeFile();
+	});
 
-	public function testTemplateCompilerHookDiscoveryIsolatesFaults(): void {
+it('template compiler hook discovery isolates faults', function () {
 		$compilers = TemplateBridge::dispatchCompilerHooks([
-			['name' => 'yaml', 'file' => 'setup.php', 'function' => self::class . '::hookTemplateCompilerCallable'],
-			['name' => 'yaml_desc', 'file' => 'setup.php', 'function' => self::class . '::hookTemplateCompilerDescriptor'],
-			['name' => 'broken', 'file' => 'setup.php', 'function' => self::class . '::hookTemplateCompilerThrow'],
-			['name' => 'bad_path', 'file' => '../etc/passwd', 'function' => self::class . '::hookTemplateCompilerCallable'],
-			['name' => 'BAD-SLUG', 'file' => 'setup.php', 'function' => self::class . '::hookTemplateCompilerCallable'],
+			['name' => 'yaml', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookTemplateCompilerCallable'],
+			['name' => 'yaml_desc', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookTemplateCompilerDescriptor'],
+			['name' => 'broken', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookTemplateCompilerThrow'],
+			['name' => 'bad_path', 'file' => '../etc/passwd', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookTemplateCompilerCallable'],
+			['name' => 'BAD-SLUG', 'file' => 'setup.php', 'function' => __NAMESPACE__ . '\wm_test_plugin_provider_extension_test_hookTemplateCompilerCallable'],
 		]);
 
-		$this->assertCount(2, $compilers);
-		$this->assertSame('<cacti/>', $compilers[0]('x: 1', []));
-		$this->assertSame('<cacti/>', $compilers[1]('x: 1', []));
-	}
+		expect($compilers)->toHaveCount(2);
+		expect($compilers[0]('x: 1', []))->toBe('<cacti/>');
+		expect($compilers[1]('x: 1', []))->toBe('<cacti/>');
+	});
 
-	public function testRuntimeThrowingProviderDoesNotCrashCoreApply(): void {
+it('runtime throwing provider does not crash core apply', function () {
 		$registry = new ProviderRegistry();
 		$registry->register(new PluginProviderDescriptor(
 			'flaky',
@@ -417,8 +518,8 @@ YAML;
 
 		// Export must succeed despite flaky provider throwing.
 		$exported = $service->exportDocument();
-		$this->assertSame('flaky', $exported->spec['plugins']['installed'][0]['slug']);
-		$this->assertNotEmpty($registry->faults());
+		expect($exported->spec['plugins']['installed'][0]['slug'])->toBe('flaky');
+		expect($registry->faults())->not->toBeEmpty();
 
 		// Core settings apply must still succeed when flaky plugin apply throws.
 		$yaml = <<<'YAML'
@@ -440,133 +541,6 @@ YAML;
 		$plan  = $service->plan($doc);
 		$apply = $service->apply($doc, $plan->planHash, 'admin', 'cli');
 
-		$this->assertTrue($apply->succeeded);
-		$this->assertSame('120', $repo->settings['poller_interval']);
-	}
-
-	public static function hookHealthySmokeping(ProviderRegistrar $registrar): void {
-		$registrar->register(new PluginProviderDescriptor(
-			'smokeping',
-			'1',
-			static fn (array $opts): array => ['config' => ['freshnessAllowance' => 300], 'reference' => ['mount' => '/var/lib/smokeping']],
-			static fn (array $cfg): array => [],
-			static fn (array $cfg, array $opts): array => [['operation' => 'update', 'key' => 'freshnessAllowance', 'message' => 'Reconcile freshnessAllowance']],
-			static fn (array $cfg, string $hash, array $opts): array => ['ok' => true]
-		));
-	}
-
-	public static function hookThrowing(ProviderRegistrar $registrar): void {
-		throw new \RuntimeException('broken hook');
-	}
-
-	public static function hookHijackForeignSlug(ProviderRegistrar $registrar): void {
-		$registrar->register(new PluginProviderDescriptor(
-			'smokeping',
-			'1',
-			static fn (array $opts): array => [],
-			static fn (array $cfg): array => [],
-			static fn (array $cfg, array $opts): array => [],
-			static fn (array $cfg, string $hash, array $opts): array => ['ok' => true]
-		));
-	}
-
-	public static function hookPlainArrayViaRegistrar(ProviderRegistrar $registrar): void {
-		$registrar->register([
-			'slug'          => 'doctor',
-			'schemaVersion' => '1',
-			'export'        => static fn (array $opts): array => ['config' => ['timeout' => 30]],
-			'validate'      => static fn (array $cfg): array => [],
-			'plan'          => static fn (array $cfg, array $opts): array => [],
-			'apply'         => static fn (array $cfg, string $hash, array $opts): array => ['ok' => true],
-			'schema'        => [
-				'type'       => 'object',
-				'properties' => [
-					'timeout' => ['type' => 'integer', 'minimum' => 1],
-				],
-			],
-		]);
-	}
-
-	/**
-	 * @return array<string, mixed>
-	 */
-	public static function hookPlainArrayByReturn(ProviderRegistrar $registrar): array {
-		return [
-			'slug'           => 'mcp',
-			'schemaVersion'  => '2',
-			'export'         => static fn (array $opts): array => ['config' => ['readOnly' => true]],
-			'validate'       => static fn (array $cfg): array => [],
-			'plan'           => static fn (array $cfg, array $opts): array => [],
-			'apply'          => static fn (array $cfg, string $hash, array $opts): array => ['ok' => true],
-			'describeSchema' => static fn (): array => [
-				'type'       => 'object',
-				'properties' => [
-					'readOnly' => ['type' => 'boolean'],
-				],
-			],
-		];
-	}
-
-	/**
-	 * @return array<string, mixed>
-	 */
-	public static function hookInvalidPlainArray(ProviderRegistrar $registrar): array {
-		return [
-			'slug'          => 'badarray',
-			'schemaVersion' => '1',
-			'export'        => 'not_callable',
-		];
-	}
-
-	/**
-	 * @return array<string, mixed>
-	 */
-	public static function hookForeignSlugReturn(ProviderRegistrar $registrar): array {
-		return [
-			'slug'          => 'doctor',
-			'schemaVersion' => '1',
-			'export'        => static fn (array $opts): array => [],
-			'validate'      => static fn (array $cfg): array => [],
-			'plan'          => static fn (array $cfg, array $opts): array => [],
-			'apply'         => static fn (array $cfg, string $hash, array $opts): array => ['ok' => true],
-		];
-	}
-
-	public static function hookThrowingSchemaProvider(ProviderRegistrar $registrar): void {
-		$registrar->register([
-			'slug'           => 'flakyschema',
-			'schemaVersion'  => '1',
-			'export'         => static fn (array $opts): array => [],
-			'validate'       => static fn (array $cfg): array => [],
-			'plan'           => static fn (array $cfg, array $opts): array => [],
-			'apply'          => static fn (array $cfg, string $hash, array $opts): array => ['ok' => true],
-			'describeSchema' => static function (): array {
-				throw new \RuntimeException('schema callback exploded');
-			},
-		]);
-	}
-
-	/**
-	 * @param array<mixed> $compilers
-	 * @return callable(string, array<string, mixed>): string
-	 */
-	public static function hookTemplateCompilerCallable(array $compilers): callable {
-		return static fn (string $yaml, array $ctx): string => '<cacti/>';
-	}
-
-	/**
-	 * @param array<mixed> $compilers
-	 * @return array{compile: callable(string, array<string, mixed>): string}
-	 */
-	public static function hookTemplateCompilerDescriptor(array $compilers): array {
-		return ['compile' => static fn (string $yaml, array $ctx): string => '<cacti/>'];
-	}
-
-	/**
-	 * @param array<mixed> $compilers
-	 * @return list<mixed>
-	 */
-	public static function hookTemplateCompilerThrow(array $compilers): array {
-		throw new \RuntimeException('compiler hook failed');
-	}
-}
+		expect($apply->succeeded)->toBeTrue();
+		expect($repo->settings['poller_interval'])->toBe('120');
+	});
