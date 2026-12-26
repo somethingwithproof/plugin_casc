@@ -14,7 +14,7 @@ Cacti 1.2 ships XML template import and export (`lib/export.php`, `lib/import.ph
 - **Drift-checked transactional reconciliation**: `plan` orders mutations topologically (`settings` -> `sites` -> `pollers` -> `templates` -> `devices` -> `trees` -> `plugins`) and produces a deterministic SHA-256 plan hash. `apply --confirm=<PLAN_HASH>` re-computes the live plan inside a database transaction, aborts if controller state drifted since planning, triggers `replicate_out()` and `repopulate_poller_cache()`, and records a zero-secret audit entry in `plugin_casc_audit`.
 - **Additive by default**: Unmanaged objects are preserved unless `--prune=<domains>` is passed explicitly. Primary poller `id=1` is never pruned.
 - **Fault-isolated plugin provider hook**: Sibling plugins can register `casc_register_providers` hooks to participate in `export`, `validate`, `plan`, and `apply`. Each plugin registers into a cloned scratch registry so a faulty plugin cannot corrupt core state or other providers.
-- **Platform integrations**: Registers read-only status and drift abilities (`casc-get-status`, `casc-check-drift`) with `plugin_mcp` (`abilities_register`) and diagnostic checks (`casc_secret_dirs`, `casc_baseline_drift`, `casc_plugin_providers`) with `plugin_doctor` (`doctor_register_checks`).
+- **Platform integrations**: Registers read-only status and drift abilities (`casc-get-status`, `casc-check-drift`) with `plugin_mcp` (`abilities_register`) and diagnostic checks (`casc.secret_dirs`, `casc.baseline_drift`, `casc.plugin_providers`) with `plugin_doctor` (`doctor_register_checks`).
 
 ## Requirements
 
